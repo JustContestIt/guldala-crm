@@ -5,14 +5,14 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { cancelAction, invoiceAction, issueAction, paymentAction, statusAction } from "@/app/(main)/actions";
 import type { FormState } from "@/lib/form";
 import { tenge } from "@/lib/format";
-import { canMove } from "@/lib/status";
+import { canMove, invoicePaidQ } from "@/lib/status";
 import { toast } from "./Toaster";
 import type { Status } from "@/lib/calc";
 
 // Spec §5.4: drag a card to another status — the phone first. Touch: hold ~0.3 s, then drag (a quick swipe still
 // scrolls the strip, a tap still opens the order). Mouse: drag right away. A drop does what the card's button does,
 // through the same server actions. Markup contract: columns [data-col], cards [data-card] with data-status,
-// data-number, data-due, data-balance, data-invoice, data-invoice-amount.
+// data-number, data-due, data-balance, data-invoice, data-invoice-amount, data-invoice-method.
 const HOLD_MS = 300;
 const SLOP = 8; // px a finger may wander while holding before it counts as a scroll
 
@@ -111,7 +111,7 @@ export function DragBoard({ ready, children }: { ready: boolean; children: React
       if (to === "ready") return run(statusAction, { id, op: "ready" });
       if (to === "prepaid") {
         const inv = el.dataset.invoice;
-        if (inv) return confirm(`${n}: счёт Kaspi ${tenge(Number(el.dataset.invoiceAmount))} оплачен?`) && run(invoiceAction, { paymentId: inv });
+        if (inv) return confirm(`${n}: ${invoicePaidQ(el.dataset.invoiceMethod ?? "", tenge(Number(el.dataset.invoiceAmount)))}`) && run(invoiceAction, { paymentId: inv });
         const due = el.dataset.due ?? "0";
         return confirm(`${n}: предоплата ${tenge(Number(due))} по Kaspi получена?`) && run(paymentAction, { id, amount: due, method: "kaspi_invoice" });
       }

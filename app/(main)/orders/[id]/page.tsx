@@ -27,13 +27,14 @@ import { describeEvent } from "@/lib/events";
 import { LETTER_STATUSES } from "@/lib/letters";
 import { almatyDay, dm, dmhm, hhmm, prettyPhone, tenge } from "@/lib/format";
 import { pctOptions } from "@/lib/settings";
+import { invoicePaidQ } from "@/lib/status";
 import { ORDER_TEMPLATES, orderText, type OrderTemplate } from "@/lib/templates";
 import { tulips } from "@/services/catalog";
 import { orderCard, orderView } from "@/services/orders";
 
 export const metadata: Metadata = { title: "Заказ" };
 
-const METHOD = { kaspi_invoice: "Kaspi", cash: "Наличные", bank_transfer: "Перевод" } as const;
+const METHOD = { kaspi_invoice: "Kaspi", cash: "Наличные", bank_transfer: "Перевод", online: "Картой онлайн" } as const;
 const PAY_STATUS = { pending: "ожидается оплата", paid: "оплачено", cancelled: "отменён" } as const;
 
 // datetime-local value in Almaty time (UTC+5 all year)
@@ -67,7 +68,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
     </section>
   );
   const payDefault = o.status === "confirmed" && m.prepaymentDue > 0 ? m.prepaymentDue : m.balance;
-  // a Kaspi invoice already sent is the payment to close in one tap — a second record would pay twice
+  // a Kaspi invoice already sent (or a card payment the client started on the site) is the payment to close in one tap — a second record would pay twice
   const invoice = payments.find((p) => p.status === "pending");
   const issuable = o.status === "prepaid" || o.status === "ready";
   // only lines with a same-type color to swap to (or a swap to undo)
@@ -223,8 +224,8 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           (invoice ? (
             <ActionForm action={invoiceAction}>
               <input type="hidden" name="paymentId" value={invoice.id} />
-              <Submit className="btn-primary w-full" confirm={`Счёт Kaspi ${tenge(invoice.amount)} оплачен?`}>
-                Счёт Kaspi {tenge(invoice.amount)} оплачен
+              <Submit className="btn-primary w-full" confirm={`${o.number}: ${invoicePaidQ(invoice.method, tenge(invoice.amount))}`}>
+                {invoice.method === "online" ? `Оплата картой ${tenge(invoice.amount)} поступила` : `Счёт Kaspi ${tenge(invoice.amount)} оплачен`}
               </Submit>
             </ActionForm>
           ) : (

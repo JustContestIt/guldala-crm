@@ -35,7 +35,8 @@ export function confirmationLetter(o: LetterOrder): { subject: string; text: str
           `Цветы отложены за вами до ${hold}. Цены по сетке на ${dmy(o.priceDay)} держим до этого срока:`,
           ...o.options.map((x) => `— предоплата ${x.pct} %: внести ${tenge(x.prepayment)}, заказ ${tenge(x.total)}`),
           `Выберите процент и ответьте на это письмо или напишите нам в WhatsApp: выставим счёт Kaspi на номер ${o.phone}. Без предоплаты бронь снимется ${hold}, цветы вернутся в продажу.`,
-        ]
+          o.payUrl && `Предоплату ${o.pct} % можно внести картой онлайн на странице заказа: ${o.payUrl}`,
+        ].filter((x): x is string => !!x)
     : [
         `Принята предоплата ${tenge(o.paid)}. Заказ оформлен, цветы закреплены за вами.`,
         o.balance > 0 ? `Остаток оплаты при получении: ${tenge(o.balance)} (наличными или Kaspi).` : "Заказ оплачен полностью.",

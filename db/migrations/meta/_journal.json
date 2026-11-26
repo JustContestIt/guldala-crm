@@ -50,6 +50,20 @@
       "when": 1794498744721,
       "tag": "0006_pickup_delivery",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795472548011,
+      "tag": "0007_online_payment",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795721132236,
+      "tag": "0008_price_by_volume",
+      "breakpoints": true
     }
   ]
 }

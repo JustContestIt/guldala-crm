@@ -1,5 +1,5 @@
 // Price, stock and order rules of spec §9 as pure functions: the server and the calculator in the browser use the same code.
-import { hoursFor, parseHours, prepayDiscountTerms, type SeasonSettings } from "./settings";
+import { hoursFor, negotiableFrom, parseHours, prepayDiscountTerms, type SeasonSettings } from "./settings";
 
 export type TulipType = "classic" | "double";
 export type Status = "new" | "confirmed" | "prepaid" | "ready" | "issued" | "expired" | "cancelled";
@@ -7,25 +7,22 @@ export type Status = "new" | "confirmed" | "prepaid" | "ready" | "issued" | "exp
 // Only these statuses hold flowers (spec §7)
 export const RESERVING: Status[] = ["confirmed", "prepaid", "ready"];
 
+// One row of the grid: from `minStems` flowers in the whole order, in a period of order days; classic and double cost
+// the same (Tatiana 27.11.2026: «убрать разделение цены на махровые и простые», price by the order's size)
 export type Rule = {
   id: string;
-  tulipType: TulipType;
   dateFrom: string; // YYYY-MM-DD, inclusive
   dateTo: string;
-  prepaymentMinPct: number;
-  prepaymentMaxPct: number;
+  minStems: number;
   pricePerStem: number;
 };
 
-export const findRule = (rules: Rule[], type: TulipType, day: string, pct: number): Rule | null =>
-  rules.find(
-    (r) =>
-      r.tulipType === type &&
-      r.dateFrom <= day &&
-      day <= r.dateTo &&
-      r.prepaymentMinPct <= pct &&
-      pct <= r.prepaymentMaxPct,
-  ) ?? null;
+// The band an order of `stems` reaches on `day`: the biggest «от N шт» not above it. An order below the smallest band
+// takes that band (the minimum is min_order_stems' job, orderProblems); null when no period holds the day
+export function findRule(rules: Rule[], day: string, stems: number): Rule | null {
+  const on = rules.filter((r) => r.dateFrom <= day && day <= r.dateTo).sort((a, b) => a.minStems - b.minStems);
+  return on.filter((r) => r.minStems <= stems).at(-1) ?? on[0] ?? null;
+}
 
 export const prepaymentAmount = (total: number, pct: number) => Math.ceil((total * pct) / 100);
 
@@ -48,24 +45,18 @@ export const isValidPct = (pct: number, s: SeasonSettings) =>
   pct <= s.prepayment_max_pct &&
   (pct - s.prepayment_min_pct) % s.prepayment_step === 0;
 
-// Rows of one tulip type must not share a day and a prepayment % at the same time
+// Periods either match or don't touch, and a period has one price per «от N шт»
 export function gridProblems(rules: Omit<Rule, "id">[]): string[] {
   const out: string[] = [];
   rules.forEach((r, i) => {
     const n = i + 1;
     if (!(r.dateFrom <= r.dateTo)) out.push(`Строка ${n}: дата «с» позже даты «по»`);
-    if (!(r.prepaymentMinPct <= r.prepaymentMaxPct)) out.push(`Строка ${n}: предоплата «от» больше «до»`);
-    if (r.prepaymentMinPct < 0 || r.prepaymentMaxPct > 100) out.push(`Строка ${n}: предоплата вне 0–100 %`);
+    if (!(Number.isInteger(r.minStems) && r.minStems > 0)) out.push(`Строка ${n}: «от, шт» — целое число больше нуля`);
     if (!(Number.isInteger(r.pricePerStem) && r.pricePerStem > 0)) out.push(`Строка ${n}: цена должна быть целым числом больше нуля`);
     rules.slice(i + 1).forEach((o, j) => {
-      if (
-        o.tulipType === r.tulipType &&
-        r.dateFrom <= o.dateTo &&
-        o.dateFrom <= r.dateTo &&
-        r.prepaymentMinPct <= o.prepaymentMaxPct &&
-        o.prepaymentMinPct <= r.prepaymentMaxPct
-      )
-        out.push(`Строки ${n} и ${i + j + 2} пересекаются: одна дата и один % предоплаты попадают в обе`);
+      const same = o.dateFrom === r.dateFrom && o.dateTo === r.dateTo;
+      if (same ? o.minStems === r.minStems : r.dateFrom <= o.dateTo && o.dateFrom <= r.dateTo)
+        out.push(`Строки ${n} и ${i + j + 2} пересекаются: ${same ? "одно «от, шт» дважды" : "периоды накладываются"}`);
     });
   });
   return out;
@@ -95,27 +86,34 @@ export function availableStems({ plans, adjustments, items }: StockInput): Map<s
 export type Line = { productId: string | null; tulipType: TulipType; qtyPacks: number; packSize: number };
 export type Priced = { qtyStems: number; unitPrice: number; priceRuleId: string; lineTotal: number };
 
-// Prices every line by the grid on `day`, `offPct` off (prepayDiscountPct); types with no rule on that day come back
-// in `missing`; `saved` is what the discount takes off
-export function priceLines<L extends Line>(lines: L[], rules: Rule[], day: string, pct: number, offPct = 0) {
-  const priced: (L & Priced)[] = [];
-  const missing = new Set<TulipType>();
-  let validUntil: string | null = null;
-  let saved = 0;
-  for (const l of lines) {
-    const rule = findRule(rules, l.tulipType, day, pct);
-    if (!rule) {
-      missing.add(l.tulipType);
-      continue;
-    }
-    if (!validUntil || rule.dateTo < validUntil) validUntil = rule.dateTo;
+export const stemsOf = (lines: { qtyPacks: number; packSize: number }[]) => lines.reduce((a, l) => a + l.qtyPacks * l.packSize, 0);
+
+// Prices every line by the band the whole order reaches on `day` (`orderStems`: the order after an edit, when only
+// the added lines are priced here), `offPct` off (prepayDiscountPct); `missing` = no price on that day; `saved` is
+// what the discount takes off
+export function priceLines<L extends Line>(lines: L[], rules: Rule[], day: string, offPct = 0, orderStems = stemsOf(lines)) {
+  const rule = findRule(rules, day, orderStems);
+  if (!rule) return { lines: [] as (L & Priced)[], subtotal: 0, missing: true, validUntil: null, saved: 0 };
+  const unitPrice = discounted(rule.pricePerStem, offPct);
+  const priced = lines.map((l) => {
     const qtyStems = l.qtyPacks * l.packSize;
-    const unitPrice = discounted(rule.pricePerStem, offPct);
-    saved += qtyStems * (rule.pricePerStem - unitPrice);
-    priced.push({ ...l, qtyStems, unitPrice, priceRuleId: rule.id, lineTotal: qtyStems * unitPrice });
-  }
-  return { lines: priced, subtotal: priced.reduce((a, l) => a + l.lineTotal, 0), missing: [...missing], validUntil, saved };
+    return { ...l, qtyStems, unitPrice, priceRuleId: rule.id, lineTotal: qtyStems * unitPrice };
+  });
+  const stems = stemsOf(lines);
+  return {
+    lines: priced,
+    subtotal: stems * unitPrice,
+    missing: false,
+    validUntil: rule.dateTo as string | null,
+    saved: stems * (rule.pricePerStem - unitPrice),
+  };
 }
+
+// «От 50 000 шт цена договорная» (Tatiana 27.11.2026): the site and the bot don't take such an order, Tatiana does
+export const negotiable = (s: SeasonSettings, stems: number) => {
+  const from = negotiableFrom(s);
+  return from > 0 && stems >= from;
+};
 
 const packs = (n: number) => `${n} пач.`;
 
@@ -185,3 +183,7 @@ export function money(total: number, pct: number, payments: Pay[]) {
     paidInFull: paid >= total,
   };
 }
+
+// What the client pays online now (spec §20): the prepayment still due of a booking, the balance once it's in; 0 = nothing
+export const dueOnline = (status: Status, m: { prepaymentDue: number; balance: number }) =>
+  status === "confirmed" ? m.prepaymentDue : status === "prepaid" || status === "ready" ? m.balance : 0;

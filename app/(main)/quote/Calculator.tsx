@@ -6,9 +6,9 @@ import { ActionForm, Submit } from "@/components/ActionForm";
 import { LinesEditor } from "@/components/LinesEditor";
 import { Field } from "@/components/ui";
 import type { Rule } from "@/lib/calc";
-import { dm, normalizePhone, tenge } from "@/lib/format";
+import { dm, normalizePhone, num, tenge } from "@/lib/format";
 import { computeQuote, type LineState, type ProductOpt } from "@/lib/quote";
-import { hoursFor, pctOptions, prepayDiscountTerms, type SeasonSettings } from "@/lib/settings";
+import { hoursFor, negotiableFrom, pctOptions, prepayDiscountTerms, type SeasonSettings } from "@/lib/settings";
 
 type Client = { phone: string; name: string; company: string | null; email: string | null };
 
@@ -25,7 +25,7 @@ export function Calculator(p: {
   phone: string;
 }) {
   const s = p.settings;
-  const [lines, setLines] = useState<LineState[]>([{ key: "classic", packs: 4 }]);
+  const [lines, setLines] = useState<LineState[]>([{ key: "classic", packs: Math.ceil(s.min_order_stems / s.pack_size) }]);
   const [pct, setPct] = useState(s.prepayment_min_pct);
   const [date, setDate] = useState("");
   const [pay, setPay] = useState<"paid" | "invoice">("paid");
@@ -36,7 +36,7 @@ export function Calculator(p: {
 
   const warnings = [
     ...q.problems,
-    ...q.priced.missing.map((t) => `Нет цены на сегодня для ${t === "classic" ? "классики" : "махровых"} — проверьте сетку`),
+    ...(q.priced.missing ? ["Нет цены на сегодня — проверьте сетку"] : []),
     ...q.shortages,
   ];
   const ready = q.allColored && !warnings.length;
@@ -165,6 +165,11 @@ export function Calculator(p: {
             <span className="text-xl font-bold tabular-nums">{tenge(q.total - q.prepayment)}</span>
           </div>
           {q.priced.validUntil && <p className="px-3 font-semibold">Цена действует до {dm(q.priced.validUntil)}</p>}
+          {q.negotiable && (
+            <p className="px-3 text-sm text-warn">
+              От {num(negotiableFrom(s))} шт цена договорная: здесь цена по сетке, договорённую дайте скидкой на карточке заказа.
+            </p>
+          )}
           {pct === 100 && !q.discount.pct && prepayDiscountTerms(s).pct > 0 && (
             <p className="px-3 text-sm text-muted">
               Скидка {prepayDiscountTerms(s).pct}% за 100% предоплату — когда до даты выдачи {prepayDiscountTerms(s).days} дней и больше.

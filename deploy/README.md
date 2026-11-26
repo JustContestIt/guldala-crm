@@ -10,7 +10,7 @@
 
 ## Первый запуск
 
-Нужно: VPS с Docker и Compose v2, A-записи `DOMAIN`, `crm.DOMAIN` и `botanica.DOMAIN` на IP сервера, открытые порты 80 и 443. Сборке двух Next нужна память: при 2 ГБ RAM — swap 2 ГБ.
+Нужно: VPS с Docker и Compose v2, A-записи `DOMAIN`, `crm.DOMAIN` и `botanica.DOMAIN` на IP сервера, открытые порты 80 и 443. Сборке двух Next нужна память: при 2 ГБ RAM — swap 2 ГБ; при меньшей памяти собирать на своём ПК (см. «Обновление»), тогда клоны и deploy-ключи на сервере не нужны.
 
 Оба репозитория клонируются рядом: compose собирает сайт из `../../site`. Репозитории приватные — серверу по deploy-ключу на каждый (только чтение; GitHub не принимает один ключ в двух репозиториях): `ssh-keygen -t ed25519 -N "" -f ~/.ssh/guldala_crm` (и `guldala_site`), в `~/.ssh/config` — `Host github-guldala-crm` / `github-guldala-site` с `HostName github.com` и своим `IdentityFile`, публичные ключи — `gh repo deploy-key add`.
 
@@ -45,14 +45,18 @@ networks:
 
 ## Обновление
 
+Боевой сервер — Hoster.kz, `root@89.126.205.199`, домен `guldala.tulpan.org`: 1 ГБ RAM, 1 ядро, swap 2 ГБ. Собирать на нём нельзя, поэтому образы собираются на своём ПК и отправляются готовыми. Исходников и git на сервере нет, только `/opt/guldala/crm/deploy`.
+
 ```bash
-cd /opt/guldala/crm/deploy
-git -C .. pull && git -C ../../site pull && docker compose up -d --build
+# на ПК, из crm/deploy; сборка берёт папки crm/ и site/ как есть, вместе с незакоммиченным
+DOMAIN=guldala.tulpan.org POSTGRES_PASSWORD=build SESSION_SECRET=build CRM_PUBLIC_SECRET=build docker compose build migrate app site
+docker save --platform linux/amd64 guldala-crm guldala-crm-tools guldala-site | gzip -1 | ssh root@89.126.205.199 'gunzip | docker load'
+ssh root@89.126.205.199 'cd /opt/guldala/crm/deploy && docker compose up -d --no-build && docker image prune -f'
 ```
 
-Пересобирается и перезапускается только то, что изменилось. Новые миграции из `db/migrations/` применятся сами до старта новой версии CRM. Если миграция упала, новая версия CRM не запустится — смотреть `docker compose logs migrate`.
+Перезапускается только то, что изменилось. Новые миграции из `db/migrations/` применятся сами до старта новой версии CRM. Если миграция упала, новая версия CRM не запустится — смотреть `docker compose logs migrate`. Изменённые файлы `deploy/` (compose, Caddyfile, backup.sh) копируются на сервер отдельно, через `scp`.
 
-Смена домена: новые A-записи → `DOMAIN` в `.env` → `docker compose up -d`. Caddy сам получит сертификаты. Адрес для canonical, sitemap и OG у сайта пока зашит в `site/content/site.ts`.
+Смена домена: новые A-записи → `DOMAIN` в `.env` на сервере → новая сборка сайта с этим `DOMAIN` (адрес для canonical, sitemap и OG вшивается при сборке) → `docker compose up -d --no-build`. Caddy сам получит сертификаты.
 
 ## Каждый день
 

@@ -2,7 +2,8 @@
 const TZ = "Asia/Almaty";
 
 // ru-RU groups digits with a no-break space; the ₸ sign is glued with one too
-export const tenge = (n: number) => `${new Intl.NumberFormat("ru-RU").format(n)} ₸`;
+export const num = (n: number) => new Intl.NumberFormat("ru-RU").format(n);
+export const tenge = (n: number) => `${num(n)} ₸`;
 
 // Calendar day in Almaty as YYYY-MM-DD, so price periods switch at local midnight
 export const almatyDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(d);

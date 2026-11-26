@@ -1,6 +1,6 @@
 // Integration: the site's endpoints against real Postgres (TEST_DATABASE_URL), fake messaging provider
 import { eq, sql } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { storageDays } from "@/lib/calc";
 import { almatyDay } from "@/lib/format";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
@@ -45,7 +45,7 @@ describe.skipIf(!enabled)("public API", async () => {
         pickupFrom: "2027-03-01",
         pickupTo: "2027-03-08",
         status: "open",
-        settings: { ...DEFAULT_SETTINGS, peak_hours_from: "2027-03-05" },
+        settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, peak_hours_from: "2027-03-05" },
       })
       .returning();
     seasonId = season.id;
@@ -62,9 +62,9 @@ describe.skipIf(!enabled)("public API", async () => {
       { seasonId, productId: pink, plannedStems: 3000 },
     ]);
     await db.insert(s.priceRules).values([
-      { seasonId, tulipType: "classic", dateFrom: "2026-01-01", dateTo: "2027-01-31", prepaymentMinPct: 40, prepaymentMaxPct: 90, pricePerStem: 200 },
-      { seasonId, tulipType: "classic", dateFrom: "2026-01-01", dateTo: "2027-01-31", prepaymentMinPct: 100, prepaymentMaxPct: 100, pricePerStem: 180 },
-      { seasonId, tulipType: "classic", dateFrom: "2027-02-01", dateTo: "2027-03-08", prepaymentMinPct: 40, prepaymentMaxPct: 100, pricePerStem: 250 },
+      { seasonId, dateFrom: "2026-01-01", dateTo: "2027-01-31", minStems: 120, pricePerStem: 200 },
+      { seasonId, dateFrom: "2026-01-01", dateTo: "2027-01-31", minStems: 1_000, pricePerStem: 150 },
+      { seasonId, dateFrom: "2027-02-01", dateTo: "2027-03-08", minStems: 120, pricePerStem: 250 },
     ]);
   });
 
@@ -133,23 +133,55 @@ describe.skipIf(!enabled)("public API", async () => {
     expect(await pub.orderByToken("00000000-0000-0000-0000-000000000000")).toBeNull();
   });
 
-  it("season/current: today's full price, the 100 % discount terms, the grid at the site's four points, stock minus reserves", async () => {
+  it("season/current: the 100 % discount terms, the grid by the order's size, the negotiable threshold, stock minus reserves", async () => {
     await post(order([{ productId: red, packs: 4 }]), "10.0.0.5");
     expect((await pub.seasonCurrent())!.stock.find((x) => x.productId === red)).toMatchObject({ maxPacks: 5 }); // a new order holds nothing
     await db.update(s.orders).set({ status: "confirmed" }); // Tatiana confirmed it: 30 stems of red left
     const c = (await pub.seasonCurrent())!;
     expect(c.season).toMatchObject({ saleOpen: true, pickupFrom: "2027-03-01", pickupTo: "2027-03-08", peakHoursFrom: "2027-03-05" });
-    // the price at the smallest prepayment: the site shows no «от» (review 12.11.2026, Ц3)
-    expect(c.prices.classic).toEqual({ today: 200, next: { from: "2027-02-01", price: 250 } });
     expect(c.season.discount).toEqual({ pct: 10, minDays: 30 });
-    expect(c.priceGrid.filter((r) => r.periodEnd === "2027-01-31" && r.type === "classic").map((r) => [r.prepaymentPct, r.pricePerStem])).toEqual([
-      [40, 200],
-      [60, 200],
-      [80, 200],
-      [100, 180],
+    expect(c.season.negotiableFrom).toBe(50_000);
+    expect(c.priceGrid).toEqual([
+      { periodEnd: "2027-01-31", minStems: 120, pricePerStem: 200 },
+      { periodEnd: "2027-01-31", minStems: 1_000, pricePerStem: 150 },
+      { periodEnd: "2027-03-08", minStems: 120, pricePerStem: 250 },
     ]);
     expect(c.stock.find((x) => x.productId === red)).toMatchObject({ color: "red", type: "classic", status: "few", maxPacks: 1 }); // 30 < 30 % of 150
     expect(c.stock.find((x) => x.productId === pink)).toMatchObject({ status: "many", maxPacks: 100 });
+  });
+
+  it("pays by card once an acquirer is on (spec §20): «pay now» books a hold, the link, the webhook → prepaid", async () => {
+    const off = await (await post(order([{ productId: pink, packs: 4 }], "+77015550001", { payNow: true }), "10.0.0.9")).json();
+    expect((await pub.orderByToken(off.token))!.invoice).toMatchObject({ provider: "kaspi" }); // no acquirer: Tatiana's Kaspi invoice
+    expect(await pub.payOrder(off.token)).toEqual({ ok: false, error: "Оплата картой не подключена" });
+
+    vi.stubEnv("PAYMENT_PROVIDER", "fake");
+    vi.stubEnv("PAYMENT_WEBHOOK_SECRET", "s3cret");
+    vi.stubEnv("PUBLIC_URL", "https://crm.example");
+    vi.stubEnv("SITE_URL", "https://example");
+    try {
+      expect((await pub.seasonCurrent())!.season.onlinePay).toBe(true);
+      const { token } = await (await post(order([{ productId: pink, packs: 4 }], "+77015550002", { payNow: true }), "10.0.0.9")).json();
+      let view = (await pub.orderByToken(token))!;
+      expect(view).toMatchObject({ status: "confirmed", invoice: null, payOnline: view.prepaymentDue });
+      expect(await pub.payOrder(token)).toEqual({ ok: true, url: `https://example/o/${token}` });
+      view = (await pub.orderByToken(token))!;
+      expect(view.invoice).toMatchObject({ provider: "online", amount: view.prepaymentDue });
+
+      const [p] = await db.select().from(s.payments).where(eq(s.payments.method, "online"));
+      const { POST: hook } = await import("@/app/webhooks/payments/[secret]/route");
+      const call = (secret: string) =>
+        hook(new Request("http://crm/webhooks/payments/x", { method: "POST", body: JSON.stringify({ ref: p.invoiceRef, amount: p.amount }) }), {
+          params: Promise.resolve({ secret }),
+        });
+      expect((await call("wrong")).status).toBe(404);
+      expect((await call("s3cret")).status).toBe(200);
+      view = (await pub.orderByToken(token))!;
+      expect(view).toMatchObject({ status: "prepaid", invoice: null, paid: p.amount, payOnline: view.total - p.amount });
+      expect(view.events.map((e) => e.type).sort()).toEqual(["created", "paid", "prepaid"]); // one transaction, one timestamp: any order
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("prefill link: contacts by token, 404 after 30 days", async () => {

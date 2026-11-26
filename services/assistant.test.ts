@@ -81,7 +81,7 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
         pickupFrom: "2027-03-01",
         pickupTo: "2027-03-08",
         status: "open",
-        settings: { ...DEFAULT_SETTINGS, peak_hours_from: "2027-03-05" },
+        settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, peak_hours_from: "2027-03-05" },
       })
       .returning();
     const ps = await db
@@ -93,9 +93,9 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
       .returning();
     await db.insert(s.stockPlans).values(ps.map((p) => ({ seasonId: season.id, productId: p.id, plannedStems: 3000 })));
     await db.insert(s.priceRules).values([
-      { seasonId: season.id, tulipType: "classic", dateFrom: "2026-01-01", dateTo: "2027-01-31", prepaymentMinPct: 40, prepaymentMaxPct: 90, pricePerStem: 200 },
-      { seasonId: season.id, tulipType: "classic", dateFrom: "2026-01-01", dateTo: "2027-01-31", prepaymentMinPct: 100, prepaymentMaxPct: 100, pricePerStem: 180 },
-      { seasonId: season.id, tulipType: "classic", dateFrom: "2027-02-01", dateTo: "2027-03-08", prepaymentMinPct: 40, prepaymentMaxPct: 100, pricePerStem: 250 },
+      { seasonId: season.id, dateFrom: "2026-01-01", dateTo: "2027-01-31", minStems: 120, pricePerStem: 200 },
+      { seasonId: season.id, dateFrom: "2026-01-01", dateTo: "2027-01-31", minStems: 1_000, pricePerStem: 150 },
+      { seasonId: season.id, dateFrom: "2027-02-01", dateTo: "2027-03-08", minStems: 120, pricePerStem: 250 },
     ]);
     await setMode("auto");
   });
@@ -174,7 +174,14 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     ]);
     expect(JSON.stringify(out.colors)).not.toMatch(/\d/);
     expect(m.asked[0]).toMatchObject({ model: "test-model", effort: "" }); // what «Настройки → Ассистент» saved
-    expect(out.pricePerStemToday.classic).toMatchObject({ "40%": 200, "100%": 180, until: "2027-01-31" });
+    expect(out).toMatchObject({
+      pricePerStemToday: [
+        { fromStems: 120, price: 200 },
+        { fromStems: 1_000, price: 150 },
+      ],
+      until: "2027-01-31",
+      negotiableFromStems: 50_000,
+    });
     expect(sent).toEqual([`${BOT_GREETING}\n\nКрасных много.`]);
   });
 

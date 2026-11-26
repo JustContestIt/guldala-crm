@@ -5,6 +5,7 @@ import {
   findRule,
   gridProblems,
   money,
+  negotiable,
   orderProblems,
   prepayDiscountPct,
   prepaymentAmount,
@@ -15,60 +16,31 @@ import {
 } from "./calc";
 import { DEFAULT_SETTINGS } from "./settings";
 
-// Spec §18 stub grid: 4 periods × 3 prepayment bands × 2 types
-const PERIODS = [
-  ["2026-10-20", "2026-12-31"],
-  ["2027-01-01", "2027-01-31"],
-  ["2027-02-01", "2027-02-20"],
-  ["2027-02-21", "2027-03-08"],
+// Tatiana's grid of 27.11.2026 by the order's size, and a second, dearer period to see the dates work
+const BANDS = [150, 1_000, 5_000, 10_000];
+const PERIODS: [string, string, number[]][] = [
+  ["2026-10-20", "2027-01-31", [390, 350, 330, 320]],
+  ["2027-02-01", "2027-03-08", [420, 380, 360, 350]],
 ];
-const BANDS = [
-  [40, 60],
-  [70, 90],
-  [100, 100],
-];
-const PRICES = {
-  classic: [[200, 190, 180], [220, 210, 200], [250, 240, 230], [300, 290, 280]],
-  double: [[300, 290, 280], [330, 320, 310], [370, 360, 350], [450, 440, 430]],
-};
-const RULES: Rule[] = (["classic", "double"] as const).flatMap((t) =>
-  PERIODS.flatMap(([dateFrom, dateTo], p) =>
-    BANDS.map(([min, max], b) => ({
-      id: `${t}-${p}-${b}`,
-      tulipType: t,
-      dateFrom,
-      dateTo,
-      prepaymentMinPct: min,
-      prepaymentMaxPct: max,
-      pricePerStem: PRICES[t][p][b],
-    })),
-  ),
+const RULES: Rule[] = PERIODS.flatMap(([dateFrom, dateTo, prices], p) =>
+  BANDS.map((minStems, b) => ({ id: `${p}-${b}`, dateFrom, dateTo, minStems, pricePerStem: prices[b] })),
 );
 
 describe("findRule", () => {
-  it("picks the period and band the day and % fall into", () => {
-    expect(findRule(RULES, "classic", "2026-11-15", 40)?.pricePerStem).toBe(200);
-    expect(findRule(RULES, "classic", "2026-11-15", 80)?.pricePerStem).toBe(190);
-    expect(findRule(RULES, "double", "2027-02-10", 100)?.pricePerStem).toBe(350);
+  it("takes the biggest «от, шт» the order reaches, both ends of a period inclusive", () => {
+    expect(findRule(RULES, "2026-11-15", 150)?.pricePerStem).toBe(390);
+    expect(findRule(RULES, "2026-11-15", 990)?.pricePerStem).toBe(390);
+    expect(findRule(RULES, "2026-11-15", 1_000)?.pricePerStem).toBe(350);
+    expect(findRule(RULES, "2026-11-15", 9_990)?.pricePerStem).toBe(330);
+    expect(findRule(RULES, "2027-01-31", 60_000)?.pricePerStem).toBe(320);
+    expect(findRule(RULES, "2027-02-01", 1_020)?.pricePerStem).toBe(380);
+    expect(findRule(RULES, "2027-03-08", 150)?.pricePerStem).toBe(420);
   });
 
-  it("treats both period ends as inclusive", () => {
-    expect(findRule(RULES, "classic", "2026-12-31", 40)?.pricePerStem).toBe(200);
-    expect(findRule(RULES, "classic", "2027-01-01", 40)?.pricePerStem).toBe(220);
-    expect(findRule(RULES, "classic", "2027-03-08", 40)?.pricePerStem).toBe(300);
-  });
-
-  it("treats both band ends as inclusive", () => {
-    expect(findRule(RULES, "classic", "2026-11-01", 60)?.pricePerStem).toBe(200);
-    expect(findRule(RULES, "classic", "2026-11-01", 70)?.pricePerStem).toBe(190);
-    expect(findRule(RULES, "classic", "2026-11-01", 90)?.pricePerStem).toBe(190);
-  });
-
-  it("returns null outside the grid", () => {
-    expect(findRule(RULES, "classic", "2026-10-19", 40)).toBeNull();
-    expect(findRule(RULES, "classic", "2027-03-09", 40)).toBeNull();
-    expect(findRule(RULES, "classic", "2026-11-01", 30)).toBeNull();
-    expect(findRule(RULES, "classic", "2026-11-01", 95)).toBeNull();
+  it("prices an order below the smallest band by it; null outside the periods", () => {
+    expect(findRule(RULES, "2026-11-15", 120)?.pricePerStem).toBe(390);
+    expect(findRule(RULES, "2026-10-19", 150)).toBeNull();
+    expect(findRule(RULES, "2027-03-09", 150)).toBeNull();
   });
 });
 
@@ -102,23 +74,18 @@ describe("discountAmount", () => {
 describe("gridProblems", () => {
   const row = (o: Partial<Rule>) => ({ ...RULES[0], ...o });
 
-  it("accepts the seed grid", () => {
+  it("accepts the test grid", () => {
     expect(gridProblems(RULES)).toEqual([]);
   });
 
-  it("finds rows sharing a day and a %", () => {
-    const p = gridProblems([row({}), row({ dateFrom: "2026-12-31", dateTo: "2027-01-05", prepaymentMinPct: 60, prepaymentMaxPct: 60 })]);
-    expect(p).toHaveLength(1);
-    expect(p[0]).toContain("Строки 1 и 2");
+  it("finds one «от, шт» twice in a period and periods that overlap", () => {
+    expect(gridProblems([row({}), row({ pricePerStem: 400 })])[0]).toContain("Строки 1 и 2");
+    expect(gridProblems([row({}), row({ dateFrom: "2027-01-31", dateTo: "2027-02-05", minStems: 1_000 })])[0]).toContain("периоды накладываются");
   });
 
-  it("allows the same dates for another type or another band", () => {
-    expect(gridProblems([row({}), row({ tulipType: "double" }), row({ prepaymentMinPct: 61, prepaymentMaxPct: 100 })])).toEqual([]);
-  });
-
-  it("rejects reversed ranges and non-positive prices", () => {
+  it("rejects reversed periods, non-positive bands and prices", () => {
     expect(gridProblems([row({ dateFrom: "2027-01-01", dateTo: "2026-12-01" })])[0]).toContain("Строка 1");
-    expect(gridProblems([row({ prepaymentMinPct: 90, prepaymentMaxPct: 40 })])).toHaveLength(1);
+    expect(gridProblems([row({ minStems: 0 })])).toHaveLength(1);
     expect(gridProblems([row({ pricePerStem: 0 })])).toHaveLength(1);
   });
 });
@@ -183,26 +150,38 @@ describe("availableStems", () => {
 });
 
 describe("priceLines", () => {
-  it("prices lines and reports the earliest end of the used periods", () => {
-    const r = priceLines(
-      [
-        { productId: "red", tulipType: "classic", qtyPacks: 4, packSize: 30 },
-        { productId: "pink", tulipType: "double", qtyPacks: 2, packSize: 30 },
-      ],
-      RULES,
-      "2026-12-20",
-      40,
-    );
-    expect(r.lines.map((l) => l.lineTotal)).toEqual([24_000, 18_000]);
-    expect(r.subtotal).toBe(42_000);
-    expect(r.validUntil).toBe("2026-12-31");
-    expect(r.missing).toEqual([]);
+  const red = (qtyPacks: number) => ({ productId: "red", tulipType: "classic" as const, qtyPacks, packSize: 30 });
+  const dbl = (qtyPacks: number) => ({ productId: "pink", tulipType: "double" as const, qtyPacks, packSize: 30 });
+
+  it("prices classic and double alike, by the band of the whole order", () => {
+    const small = priceLines([red(4), dbl(2)], RULES, "2026-12-20");
+    expect(small.lines.map((l) => l.lineTotal)).toEqual([46_800, 23_400]); // 180 stems → 390
+    expect(small.subtotal).toBe(70_200);
+    expect(small.validUntil).toBe("2027-01-31");
+    expect(small.missing).toBe(false);
+    const big = priceLines([red(20), dbl(14)], RULES, "2026-12-20"); // 600 + 420 = 1 020 stems → 350
+    expect(big.lines.map((l) => l.unitPrice)).toEqual([350, 350]);
   });
 
-  it("reports types with no price on the day", () => {
-    const r = priceLines([{ productId: "red", tulipType: "classic", qtyPacks: 4, packSize: 30 }], RULES, "2027-04-01", 40);
+  it("prices added lines by the band of the order they join", () => {
+    expect(priceLines([red(1)], RULES, "2026-12-20", 0, 5_010).lines[0]).toMatchObject({ unitPrice: 330, lineTotal: 9_900 });
+  });
+
+  it("reports a day with no price", () => {
+    const r = priceLines([red(5)], RULES, "2027-04-01");
     expect(r.lines).toEqual([]);
-    expect(r.missing).toEqual(["classic"]);
+    expect(r.missing).toBe(true);
+  });
+});
+
+describe("negotiable", () => {
+  it("from negotiable_from_stems on, 0 = never, a season without the key takes 50 000", () => {
+    expect(negotiable(DEFAULT_SETTINGS, 49_980)).toBe(false);
+    expect(negotiable(DEFAULT_SETTINGS, 50_010)).toBe(true);
+    expect(negotiable({ ...DEFAULT_SETTINGS, negotiable_from_stems: 0 }, 90_000)).toBe(false);
+    const old: Partial<typeof DEFAULT_SETTINGS> = { ...DEFAULT_SETTINGS };
+    delete old.negotiable_from_stems;
+    expect(negotiable(old as typeof DEFAULT_SETTINGS, 50_000)).toBe(true);
   });
 });
 
@@ -222,16 +201,16 @@ describe("the 100 % prepayment discount (review 12.11.2026, Ц2)", () => {
   });
 
   it("priceLines takes it off every stem and reports what it saved", () => {
-    const r = priceLines([{ productId: "red", tulipType: "classic", qtyPacks: 4, packSize: 30 }], RULES, "2026-12-20", 40, 10);
-    expect(r.lines[0]).toMatchObject({ unitPrice: 180, lineTotal: 21_600 });
-    expect(r.saved).toBe(2_400);
+    const r = priceLines([{ productId: "red", tulipType: "classic", qtyPacks: 5, packSize: 30 }], RULES, "2026-12-20", 10);
+    expect(r.lines[0]).toMatchObject({ unitPrice: 351, lineTotal: 52_650 });
+    expect(r.saved).toBe(5_850);
   });
 });
 
 describe("orderProblems", () => {
   const base = {
     lines: [{ productId: "red", tulipType: "classic" as const, qtyPacks: 4, packSize: 30, name: "Красный классический" }],
-    settings: { ...DEFAULT_SETTINGS, peak_hours_from: "2027-03-05" },
+    settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, peak_hours_from: "2027-03-05" },
     pct: 40,
     pickupDate: "2027-03-06",
     pickupTime: "20:00",

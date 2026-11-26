@@ -4,8 +4,10 @@ import { db, type Db } from "@/db";
 import { clients, orderEvents, orderItems, orders, payments, products, seasons, users } from "@/db/schema";
 import {
   discounted,
+  dueOnline,
   findRule,
   isValidPct,
+  negotiable,
   money,
   prepaymentAmount,
   orderProblems,
@@ -13,13 +15,15 @@ import {
   priceLines,
   RESERVING,
   shortages,
+  stemsOf,
   storageDays,
   type Status,
   type TulipType,
 } from "@/lib/calc";
-import { almatyDay, dm, normalizeEmail, normalizePhone, prettyPhone, tenge } from "@/lib/format";
-import { hoursFor } from "@/lib/settings";
+import { almatyDay, dm, normalizeEmail, normalizePhone, num, prettyPhone, tenge } from "@/lib/format";
+import { hoursFor, negotiableFrom } from "@/lib/settings";
 import { canMove, PAYABLE, STATUS_LABEL } from "@/lib/status";
+import { paymentProvider, type PayResult } from "@/integrations/payments";
 import type { OrderView } from "@/lib/templates";
 import { available, currentSeason, getSeason, lockStock, seasonRules, tulips, type Season } from "./catalog";
 
@@ -44,7 +48,6 @@ async function run<T extends object>(fn: () => Promise<T | void>): Promise<Resul
   }
 }
 
-const TYPE_NAME: Record<TulipType, string> = { classic: "классика", double: "махровые" };
 const HOUR = 3_600_000;
 
 function log(
@@ -163,11 +166,12 @@ const priceDay = (o: Order, lineCreated: Date) => {
 export async function totalsByPct({ order: o, items }: Pick<OrderCardData, "order" | "items">, pcts: number[]) {
   const rules = await seasonRules(o.seasonId);
   const settings = (await getSeason(o.seasonId))!.settings;
+  const stems = stemsOf(items);
   return pcts.flatMap((pct) => {
     let subtotal = 0;
     for (const it of items) {
       const day = priceDay(o, it.createdAt);
-      const rule = findRule(rules, it.tulipType as TulipType, day, pct);
+      const rule = findRule(rules, day, stems);
       if (!rule) return [];
       subtotal += it.qtyStems * discounted(rule.pricePerStem, prepayDiscountPct(settings, pct, day, o.pickupDate));
     }
@@ -176,15 +180,17 @@ export async function totalsByPct({ order: o, items }: Pick<OrderCardData, "orde
   });
 }
 
-// Brings the lines to the grid of their price day; a prepaid order keeps what it was paid at
+// Brings the lines to the grid of their price day and the band the whole order reaches; a prepaid order keeps what it was paid at
 async function reprice(tx: Db, o: Order, actor: Actor | null) {
   if (!["new", "confirmed", "expired"].includes(o.status)) return o;
   const rules = await seasonRules(o.seasonId, tx);
   const settings = (await getSeason(o.seasonId, tx))!.settings;
   let changed = false;
-  for (const it of await itemRows(tx, o.id)) {
+  const items = await itemRows(tx, o.id);
+  const stems = stemsOf(items);
+  for (const it of items) {
     const day = priceDay(o, it.createdAt);
-    const rule = findRule(rules, it.tulipType as TulipType, day, o.prepaymentPct);
+    const rule = findRule(rules, day, stems);
     if (!rule) continue; // no price today: keep the last one
     const price = discounted(rule.pricePerStem, prepayDiscountPct(settings, o.prepaymentPct, day, o.pickupDate));
     if (price === it.unitPrice) continue;
@@ -274,8 +280,11 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
     });
     if (problems.length) fail(problems.join(". "));
     const day = almatyDay(new Date());
-    const priced = priceLines(lines, await seasonRules(season.id), day, input.pct, prepayDiscountPct(s, input.pct, day, input.pickupDate));
-    if (priced.missing.length) fail(`Нет цены на ${dm(day)} (${priced.missing.map((t) => TYPE_NAME[t]).join(", ")}) — проверьте сетку цен`);
+    // a bigger order is priced by hand: only Tatiana takes it (Tatiana 27.11.2026)
+    if (input.createdBy === "client" && negotiable(s, stemsOf(lines)))
+      fail(`От ${num(negotiableFrom(s))} шт цена договорная — напишите нам в WhatsApp`);
+    const priced = priceLines(lines, await seasonRules(season.id), day, prepayDiscountPct(s, input.pct, day, input.pickupDate));
+    if (priced.missing) fail(`Нет цены на ${dm(day)} — проверьте сетку цен`);
     const storageFee = input.storage ? storageDays(day, input.pickupDate) * s.storage_fee_per_day : 0;
 
     await expireHolds();
@@ -412,10 +421,7 @@ export const setPrepaymentPct = (orderId: string, pct: number, actor: Actor | nu
     if (!isValidPct(pct, season.settings))
       fail(`Предоплата — от ${season.settings.prepayment_min_pct} до ${season.settings.prepayment_max_pct} % с шагом ${season.settings.prepayment_step}`);
     if (pct === o.prepaymentPct) return;
-    if ((await paysOf(tx, o.id)).some((p) => p.status === "pending")) fail("Сначала отмените выставленный счёт Kaspi: он на прежнюю сумму");
-    const rules = await seasonRules(o.seasonId, tx);
-    for (const it of await itemRows(tx, o.id))
-      if (!findRule(rules, it.tulipType as TulipType, priceDay(o, it.createdAt), pct)) fail(`Нет цены для предоплаты ${pct} % — проверьте сетку цен`);
+    if ((await paysOf(tx, o.id)).some((p) => p.status === "pending")) fail("Сначала отмените ожидаемую оплату: она на прежнюю сумму");
     const [n] = await tx.update(orders).set({ prepaymentPct: pct }).where(eq(orders.id, o.id)).returning();
     await log(tx, o.id, actor, "edit", { payload: { pct: { from: o.prepaymentPct, to: pct } } });
     await syncPrepaid(tx, await reprice(tx, n, actor), actor);
@@ -473,20 +479,55 @@ export async function orderStatus(orderId: string) {
   return o?.status;
 }
 
-// The awaited Kaspi invoice got paid. Money is a fact, so it's accepted in any status but cancelled.
+// An awaited payment is in: Tatiana's «Оплачено» and the acquirer's callback both end here. The order is locked by the caller.
+async function settle(tx: Db, o: Order, p: typeof payments.$inferSelect, actor: Actor | null) {
+  await tx.update(payments).set({ status: "paid", paidAt: new Date() }).where(eq(payments.id, p.id));
+  await log(tx, o.id, actor, "payment", { payload: { paymentId: p.id, amount: p.amount, method: p.method, status: "paid", invoiceRef: p.invoiceRef } });
+  await syncPrepaid(tx, await reprice(tx, o, actor), actor);
+}
+
+// The awaited Kaspi invoice (or online payment) got paid. Money is a fact, so it's accepted in any status but cancelled.
 export async function markInvoicePaid(paymentId: string, actor: Actor) {
   const orderId = await orderOfPayment(paymentId);
   if (!orderId) return { ok: false as const, error: "Счёт не найден" };
   return mutate(orderId, async (tx, o) => {
     if (o.status === "cancelled") fail("Заказ отменён");
-    const [p] = await tx
-      .update(payments)
-      .set({ status: "paid", paidAt: new Date() })
-      .where(and(eq(payments.id, paymentId), eq(payments.status, "pending")))
-      .returning();
-    if (!p) fail("Счёт уже закрыт");
-    await log(tx, o.id, actor, "payment", { payload: { paymentId, amount: p.amount, method: p.method, status: "paid", invoiceRef: p.invoiceRef } });
-    await syncPrepaid(tx, await reprice(tx, o, actor), actor);
+    const [p] = await tx.select().from(payments).where(eq(payments.id, paymentId));
+    if (p?.status !== "pending") fail("Счёт уже закрыт");
+    await settle(tx, o, p, actor);
+  });
+}
+
+// The client went to pay online (services/public.ts payOrder) with the link `ref` for `amount`: the payment awaits the callback.
+// An earlier unpaid link of the order is void, the client pays the newest one; a late payment of the old one still counts (settleOnline).
+export const openOnlinePayment = (orderId: string, ref: string, amount: number) =>
+  mutate(orderId, async (tx, o) => {
+    o = await reprice(tx, o, null);
+    const pays = await paysOf(tx, o.id);
+    if (pays.some((p) => p.status === "pending" && p.method !== "online")) fail("Счёт Kaspi уже выставлен — оплатите его в приложении Kaspi");
+    if (dueOnline(o.status, money(o.total, o.prepaymentPct, pays)) !== amount) fail("Сумма к оплате изменилась — обновите страницу");
+    await tx.update(payments).set({ status: "cancelled" }).where(and(eq(payments.orderId, o.id), eq(payments.method, "online"), eq(payments.status, "pending")));
+    const kind = o.status === "confirmed" ? "prepayment" : "balance";
+    const [pay] = await tx.insert(payments).values({ orderId: o.id, kind, method: "online", status: "pending", amount, invoiceRef: ref, note: "" }).returning();
+    await log(tx, o.id, null, "payment", { actorType: "client", payload: { paymentId: pay.id, amount, method: "online", status: "pending", invoiceRef: ref } });
+  });
+
+// The acquirer's callback (app/webhooks/payments): a repeat changes nothing; another amount stays unpaid with an alert in the journal.
+// Accepted for a voided link and a cancelled order too: the money is in, Tatiana sorts it out.
+export async function settleOnline(r: PayResult) {
+  if (!r.paid) return { ok: true as const }; // declined: the link stays awaited, the client may try again
+  const [found] = await db.select({ id: payments.id, orderId: payments.orderId }).from(payments).where(and(eq(payments.method, "online"), eq(payments.invoiceRef, r.ref)));
+  if (!found) return { ok: false as const, error: `платёж ${r.ref} не найден` };
+  return mutate(found.orderId, async (tx, o) => {
+    const [p] = await tx.select().from(payments).where(eq(payments.id, found.id));
+    if (p.status === "paid") return;
+    if (p.amount !== r.amount) {
+      const alert = `Оплата онлайн ${tenge(r.amount)} вместо ${tenge(p.amount)} (${r.ref}) — проверьте в кабинете банка`;
+      console.error(`[payments] ${o.number}: ${alert}`); // Tatiana's push: the server log until the Telegram bot (stage H)
+      await log(tx, o.id, null, "notification", { payload: { paymentId: p.id, alert } });
+      return;
+    }
+    await settle(tx, o, p, null);
   });
 }
 
@@ -610,8 +651,9 @@ export const editItems = (orderId: string, edit: ItemsEdit, actor: Actor) =>
     if (RESERVING.includes(o.status)) await checkStock(tx, o, stockLines(after));
 
     const today = almatyDay(new Date());
-    const priced = priceLines(newLines, await seasonRules(o.seasonId, tx), today, o.prepaymentPct, prepayDiscountPct(season.settings, o.prepaymentPct, today, o.pickupDate));
-    if (priced.missing.length) fail("Нет цены на сегодня для добавленных строк — проверьте сетку цен");
+    const off = prepayDiscountPct(season.settings, o.prepaymentPct, today, o.pickupDate);
+    const priced = priceLines(newLines, await seasonRules(o.seasonId, tx), today, off, stemsOf(after));
+    if (priced.missing) fail("Нет цены на сегодня для добавленных строк — проверьте сетку цен");
     for (const { item, qtyPacks } of changed) {
       if (qtyPacks === 0) await tx.delete(orderItems).where(eq(orderItems.id, item.id));
       else
@@ -707,7 +749,12 @@ export function orderView({ order: o, client, items, payments: pays, season, mon
     prepaymentDue: m.prepaymentDue,
     balance: m.balance,
     paid: m.paid,
-    invoice: pays.filter((p) => p.status === "pending").reduce((a, p) => a + p.amount, 0),
+    invoice: pays.filter((p) => p.status === "pending" && p.method === "kaspi_invoice").reduce((a, p) => a + p.amount, 0),
+    // the order page has the card button (spec §20) while something is due and no Kaspi invoice is out
+    payUrl:
+      paymentProvider() && !pays.some((p) => p.status === "pending" && p.method === "kaspi_invoice") && dueOnline(o.status, m)
+        ? `${process.env.SITE_URL ?? ""}/o/${o.publicToken}`
+        : null,
     priceDay: almatyDay(o.priceLockedAt ?? new Date()),
     prepayOff: prepayDiscountPct(season.settings, o.prepaymentPct, almatyDay(o.priceLockedAt ?? new Date()), o.pickupDate),
     phone: prettyPhone(client.phone),
@@ -786,6 +833,7 @@ export async function pendingInvoices(seasonId: string) {
     .select({
       id: payments.id,
       amount: payments.amount,
+      method: payments.method,
       invoiceRef: payments.invoiceRef,
       createdAt: payments.createdAt,
       orderId: orders.id,

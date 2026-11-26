@@ -23,13 +23,12 @@ export async function getSeason(id: string, d: Db = db) {
   return s ?? null;
 }
 
-export async function seasonRules(seasonId: string, d: Db = db): Promise<Rule[]> {
-  const rows = await d
+export function seasonRules(seasonId: string, d: Db = db): Promise<Rule[]> {
+  return d
     .select()
     .from(priceRules)
     .where(eq(priceRules.seasonId, seasonId))
-    .orderBy(asc(priceRules.tulipType), asc(priceRules.dateFrom), asc(priceRules.prepaymentMinPct));
-  return rows.map((r) => ({ ...r, tulipType: r.tulipType as TulipType }));
+    .orderBy(asc(priceRules.dateFrom), asc(priceRules.minStems));
 }
 
 export const tulips = (d: Db = db) =>

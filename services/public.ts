@@ -3,38 +3,28 @@
 import { and, eq, gt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { clients, conversations, orders } from "@/db/schema";
-import { availableStems, findRule, type TulipType } from "@/lib/calc";
+import { callbackUrl, paymentProvider } from "@/integrations/payments";
+import { availableStems, dueOnline, type TulipType } from "@/lib/calc";
 import { almatyDay, dm, hhmm, normalizePhone, tenge } from "@/lib/format";
-import { DEFAULT_SETTINGS, prepayDiscountTerms } from "@/lib/settings";
+import { DEFAULT_SETTINGS, negotiableFrom, prepayDiscountTerms } from "@/lib/settings";
 import { orderText } from "@/lib/templates";
 import { currentSeason, seasonRules, stockInput, tulips } from "./catalog";
 import { sendMessage, whatsappConversation } from "./messages";
-import { createOrder, orderCard, orderView, totalsByPct, type Channel } from "./orders";
+import { createOrder, openOnlinePayment, orderCard, orderView, totalsByPct, type Channel } from "./orders";
 
 export const SITE_PCTS = [40, 60, 80, 100]; // the site and the assistant offer these prepayments
 const DAY = 86_400_000;
 const PHONE_ERROR = "Телефон: казахстанский номер, +7 и 10 цифр";
 
-// GET /public/season/current — the open season as the site shows it: today's prices, the grid, stock in words
+// GET /public/season/current — the open season as the site shows it: the grid, stock in words
 export async function seasonCurrent() {
   const season = await currentSeason();
   if (!season) return null;
   const s = season.settings;
-  const day = almatyDay(new Date());
   const [rules, products, input] = await Promise.all([seasonRules(season.id), tulips(), stockInput(season.id)]);
   const free = availableStems(input);
   const fewBelow = (s.stock_few_below_pct ?? DEFAULT_SETTINGS.stock_few_below_pct) / 100;
   const off = prepayDiscountTerms(s);
-
-  // today's full price, the one at the smallest prepayment: the site shows no «от» (review 12.11.2026, Ц3);
-  // after the last period the last price stays on show (sale closed)
-  const base = s.prepayment_min_pct;
-  const atBase = (t: TulipType) => {
-    const mine = rules.filter((r) => r.tulipType === t && r.prepaymentMinPct <= base && base <= r.prepaymentMaxPct);
-    const now = findRule(mine, t, day, base) ?? mine.at(-1) ?? null;
-    const next = now && mine.find((r) => r.dateFrom > now.dateTo);
-    return { today: now?.pricePerStem ?? 0, next: next ? { from: next.dateFrom, price: next.pricePerStem } : null };
-  };
 
   return {
     season: {
@@ -48,17 +38,12 @@ export async function seasonCurrent() {
       packSize: s.pack_size, // the site counts and writes its pack and minimum from here (review 09.11.2026, К9)
       minStems: s.min_order_stems,
       discount: { pct: off.pct, minDays: off.days }, // 100 % prepayment at least minDays before pickup: pct off (Ц2)
+      negotiableFrom: negotiableFrom(s), // from this many flowers the price is agreed with Tatiana, 0 = never (27.11.2026)
+      onlinePay: !!paymentProvider(), // «pay now» = a card on the order page, not a Kaspi invoice (spec §20)
     },
     asOf: new Date().toISOString(),
-    prices: { classic: atBase("classic"), double: atBase("double") },
-    priceGrid: rules.flatMap((r) =>
-      SITE_PCTS.filter((p) => r.prepaymentMinPct <= p && p <= r.prepaymentMaxPct).map((p) => ({
-        periodEnd: r.dateTo,
-        prepaymentPct: p,
-        type: r.tulipType,
-        pricePerStem: r.pricePerStem,
-      })),
-    ),
+    // one price for any prepayment and type, by the order's size (27.11.2026)
+    priceGrid: rules.map((r) => ({ periodEnd: r.dateTo, minStems: r.minStems, pricePerStem: r.pricePerStem })),
     stock: products
       .filter((p) => p.isActive)
       .map((p) => {
@@ -78,7 +63,7 @@ export async function seasonCurrent() {
 export type SiteOrder = {
   items: { productId: string; packs: number }[];
   prepaymentPct: number;
-  payNow?: boolean; // С9: the client pays the prepayment now: «Бронь» at once with a Kaspi invoice awaited; otherwise «Новый»
+  payNow?: boolean; // С9: the client pays the prepayment now: «Бронь» at once, a Kaspi invoice awaited or a card on the order page; otherwise «Новый»
   pickupDate: string;
   pickupSlot: string; // "08:00–12:00": the CRM keeps the start as pickup_time
   pickupMethod: string;
@@ -113,7 +98,7 @@ export async function createSiteOrder(o: SiteOrder, channel: Channel = "site") {
       createdBy: "client",
       prefillToken: o.prefillToken || null,
       email: o.client.email,
-      start: o.payNow ? "invoice" : undefined,
+      start: o.payNow ? (paymentProvider() ? "hold" : "invoice") : undefined,
     },
     null,
   );
@@ -134,18 +119,22 @@ export async function createSiteOrder(o: SiteOrder, channel: Channel = "site") {
 }
 
 // GET /public/orders/{token}: the client's order page; opening it reprices an unlocked order like the CRM card does
-export async function orderByToken(token: string) {
+const cardByToken = async (token: string) => {
   if (!/^[0-9a-f-]{36}$/i.test(token)) return null;
   const [row] = await db.select({ id: orders.id }).from(orders).where(eq(orders.publicToken, token));
-  const card = row && (await orderCard(row.id));
+  return row ? orderCard(row.id) : null;
+};
+
+export async function orderByToken(token: string) {
+  const card = await cardByToken(token);
   if (!card) return null;
   const { order: o, items, payments, events, money: m } = card;
   const view = orderView(card);
-  const invoice = payments.find((p) => p.status === "pending" && p.method === "kaspi_invoice");
+  const invoice = payments.find((p) => p.status === "pending" && (p.method === "kaspi_invoice" || p.method === "online"));
   const eventType = (e: (typeof events)[number]["e"]) => {
-    const p = e.payload as { created?: boolean; status?: string };
+    const p = e.payload as { created?: boolean; status?: string; method?: string };
     if (e.type === "status_change") return p.created ? "created" : e.toStatus;
-    if (e.type === "payment") return p.status === "pending" ? "invoice" : p.status === "paid" ? "paid" : null;
+    if (e.type === "payment") return p.status === "pending" ? (p.method === "online" ? null : "invoice") : p.status === "paid" ? "paid" : null;
     return null;
   };
   return {
@@ -161,7 +150,8 @@ export async function orderByToken(token: string) {
     total: o.total,
     paid: m.paid,
     prepaymentDue: m.prepaymentDue,
-    invoice: invoice ? { provider: "kaspi" as const, amount: invoice.amount, expiresAt: null } : null,
+    invoice: invoice ? { provider: invoice.method === "online" ? ("online" as const) : ("kaspi" as const), amount: invoice.amount, expiresAt: null } : null,
+    payOnline: view.payUrl ? dueOnline(o.status, m) : 0, // the card button's sum (spec §20); 0 = no button
     // a booking waiting for the client's prepayment: what it costs at every % by the held prices (С9)
     options: o.status === "confirmed" && !invoice ? await totalsByPct(card, SITE_PCTS) : [],
     pickup: { date: o.pickupDate, slot: hhmm(o.pickupTime), method: o.pickupMethod === "delivery" ? "delivery" : "self", storage: o.storageRequested },
@@ -170,6 +160,35 @@ export async function orderByToken(token: string) {
       .filter((e): e is { at: string; type: string } => !!e.type)
       .reverse(), // the card lists newest first; the site tells the story in order
   };
+}
+
+// POST /public/orders/{token}/pay: a fresh link to the acquirer's page for what is due now (spec §20).
+// The link comes first, outside the order's lock; openOnlinePayment then checks the sum again under it.
+export async function payOrder(token: string) {
+  const provider = paymentProvider();
+  if (!provider) return { ok: false as const, error: "Оплата картой не подключена" };
+  const card = await cardByToken(token);
+  if (!card) return { ok: false as const, error: "Заказ не найден" };
+  const { order: o, client } = card;
+  const amount = orderView(card).payUrl ? dueOnline(o.status, card.money) : 0;
+  if (!amount) return { ok: false as const, error: "Сейчас оплачивать нечего" };
+  let link: { ref: string; url: string };
+  try {
+    link = await provider.createLink({
+      orderNumber: o.number,
+      amount,
+      phone: client.phone,
+      email: client.email,
+      description: `Guldala Tulpan, заказ ${o.number}`,
+      returnUrl: `${process.env.SITE_URL ?? ""}/o/${o.publicToken}`,
+      callbackUrl: callbackUrl(),
+    });
+  } catch (e) {
+    console.error(`[payments:${provider.name}] ${o.number}: ${e}`);
+    return { ok: false as const, error: "Оплата картой сейчас не работает — попробуйте позже или напишите нам" };
+  }
+  const r = await openOnlinePayment(o.id, link.ref, amount);
+  return r.ok ? { ok: true as const, url: link.url } : r;
 }
 
 // «Ссылка для заказа»: a fresh token on the client's WhatsApp dialog, 30 days (spec §14, conversations.prefill_token)

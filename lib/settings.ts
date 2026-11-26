@@ -18,11 +18,12 @@ export type SeasonSettings = {
   storage_fee_per_day: number; // ₸ per order for each day in the fridge, from the order day to pickup (spec §9)
   full_prepay_discount_pct: number; // off the grid price for a 100 % prepayment… (review 12.11.2026, Ц2)
   full_prepay_min_days: number; // …made at least this many days before pickup
+  negotiable_from_stems: number; // from this many flowers in an order the price is agreed by hand, 0 = never (Tatiana 27.11.2026)
 };
 
 export const DEFAULT_SETTINGS: SeasonSettings = {
   pack_size: 30,
-  min_order_stems: 120,
+  min_order_stems: 150, // the smallest band of the grid, «от 150 шт» (Tatiana 27.11.2026)
   min_order_scope: "total",
   hold_days: 3,
   prepayment_min_pct: 40,
@@ -39,6 +40,7 @@ export const DEFAULT_SETTINGS: SeasonSettings = {
   storage_fee_per_day: 1000,
   full_prepay_discount_pct: 10,
   full_prepay_min_days: 30,
+  negotiable_from_stems: 50_000,
 };
 
 // The 100 % prepayment discount; a season saved before 12.11.2026 has no such keys, the defaults apply
@@ -46,6 +48,9 @@ export const prepayDiscountTerms = (s: SeasonSettings) => ({
   pct: s.full_prepay_discount_pct ?? DEFAULT_SETTINGS.full_prepay_discount_pct,
   days: s.full_prepay_min_days ?? DEFAULT_SETTINGS.full_prepay_min_days,
 });
+
+// A season saved before 27.11.2026 has no such key: the default applies
+export const negotiableFrom = (s: SeasonSettings) => s.negotiable_from_stems ?? DEFAULT_SETTINGS.negotiable_from_stems;
 
 // "08:00–18:00" → ["08:00", "18:00"]; null if it isn't a range
 export function parseHours(s: string): [string, string] | null {

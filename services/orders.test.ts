@@ -1,5 +1,5 @@
 // Integration: real Postgres (TEST_DATABASE_URL), recreated by tests/db-setup.ts
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { fakeProvider } from "@/integrations/messaging";
 import { addDays, almatyDay } from "@/lib/format";
@@ -49,7 +49,7 @@ describe.skipIf(!enabled)("orders service", async () => {
         pickupFrom: "2027-03-01",
         pickupTo: "2027-03-08",
         status: "open",
-        settings: { ...DEFAULT_SETTINGS, peak_hours_from: "2027-03-05" },
+        settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, peak_hours_from: "2027-03-05" },
       })
       .returning();
     seasonId = season.id;
@@ -67,10 +67,10 @@ describe.skipIf(!enabled)("orders service", async () => {
       { seasonId, productId: pink, plannedStems: 3000 },
       { seasonId, productId: white, plannedStems: 900 },
     ]);
+    // by the whole order's size, the same for classic and double (27.11.2026)
     await db.insert(s.priceRules).values([
-      { seasonId, tulipType: "classic", dateFrom: "2026-01-01", dateTo: "2027-03-08", prepaymentMinPct: 40, prepaymentMaxPct: 90, pricePerStem: 200 },
-      { seasonId, tulipType: "classic", dateFrom: "2026-01-01", dateTo: "2027-03-08", prepaymentMinPct: 100, prepaymentMaxPct: 100, pricePerStem: 180 },
-      { seasonId, tulipType: "double", dateFrom: "2026-01-01", dateTo: "2027-03-08", prepaymentMinPct: 40, prepaymentMaxPct: 100, pricePerStem: 300 },
+      { seasonId, dateFrom: "2026-01-01", dateTo: "2027-03-08", minStems: 120, pricePerStem: 200 },
+      { seasonId, dateFrom: "2026-01-01", dateTo: "2027-03-08", minStems: 1_000, pricePerStem: 150 },
     ]);
   });
 
@@ -142,9 +142,26 @@ describe.skipIf(!enabled)("orders service", async () => {
     expect(r).toEqual({ ok: false, error: "Минимальный заказ — 120 шт, сейчас 90" });
     const r2 = await o.createOrder({ ...base, pct: 50, lines: [{ productId: white, qtyPacks: 4 }] }, actor);
     expect(r2.ok).toBe(true);
-    await db.delete(s.priceRules).where(eq(s.priceRules.tulipType, "double"));
+    await db.delete(s.priceRules);
     const r3 = await o.createOrder({ ...base, lines: [{ productId: white, qtyPacks: 4 }] }, actor);
     expect(r3.ok).toBe(false);
+  });
+
+  it("prices the whole order by its size, classic and double alike: past 1 000 stems every line is cheaper", async () => {
+    const { id } = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 30 }, { productId: white, qtyPacks: 2 }] }, actor));
+    const total = async () => (await db.select().from(s.orders).where(eq(s.orders.id, id)))[0].total;
+    expect(await total()).toBe(960 * 200);
+    const w = (await db.select().from(s.orderItems).where(eq(s.orderItems.orderId, id))).find((i) => i.productId === white)!;
+    ok(await o.editItems(id, { existing: [{ itemId: w.id, qtyPacks: 4 }], added: [] }, actor));
+    expect(await total()).toBe(1_020 * 150);
+  });
+
+  it("leaves orders from negotiable_from_stems on to Tatiana: the client can't place one, she can", async () => {
+    await db.update(s.seasons).set({ settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, negotiable_from_stems: 600 } });
+    const lines = [{ productId: pink, qtyPacks: 20 }];
+    expect(await o.createOrder({ ...base, createdBy: "client", lines }, null)).toEqual({ ok: false, error: "От 600 шт цена договорная — напишите нам в WhatsApp" });
+    expect((await o.createOrder({ ...base, createdBy: "client", lines: [{ productId: pink, qtyPacks: 19 }] }, null)).ok).toBe(true);
+    expect((await o.createOrder({ ...base, lines }, actor)).ok).toBe(true);
   });
 
   it("goes confirmed → prepaid → issued with money and events", async () => {
@@ -309,22 +326,50 @@ describe.skipIf(!enabled)("orders service", async () => {
     expect((await o.createOrder({ ...base, lines, start: "hold", email: "aigul@" }, actor)).ok).toBe(false);
   });
 
+  it("online payment (spec §20): the link awaits, the callback pays once, a wrong sum changes nothing, a voided link still counts", async () => {
+    const r = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 10 }], start: "hold" }, null));
+    const due = (await o.orderCard(r.id))!.money.prepaymentDue;
+    expect(await o.openOnlinePayment(r.id, "A", due + 1)).toEqual({ ok: false, error: "Сумма к оплате изменилась — обновите страницу" });
+    ok(await o.openOnlinePayment(r.id, "A", due));
+    ok(await o.openOnlinePayment(r.id, "B", due)); // pressed again: link A is void
+    const pays = async () => (await db.select().from(s.payments).where(eq(s.payments.orderId, r.id))).map((p) => `${p.invoiceRef} ${p.method} ${p.status}`).sort();
+    expect(await pays()).toEqual(["A online cancelled", "B online pending"]);
+
+    ok(await o.settleOnline({ ref: "B", amount: due - 1, paid: true })); // another sum: unpaid, an alert for Tatiana
+    ok(await o.settleOnline({ ref: "B", amount: due, paid: false })); // declined: the link stays awaited
+    expect(await statusOf(r.id)).toBe("confirmed");
+    const alerts = await db.select().from(s.orderEvents).where(and(eq(s.orderEvents.orderId, r.id), eq(s.orderEvents.type, "notification")));
+    expect(alerts).toHaveLength(1);
+
+    ok(await o.settleOnline({ ref: "B", amount: due, paid: true }));
+    ok(await o.settleOnline({ ref: "B", amount: due, paid: true })); // the acquirer repeats the callback
+    expect(await statusOf(r.id)).toBe("prepaid");
+    expect(await pays()).toEqual(["A online cancelled", "B online paid"]);
+
+    ok(await o.settleOnline({ ref: "A", amount: due, paid: true })); // the old link paid late: the money is in all the same
+    expect(await pays()).toEqual(["A online paid", "B online paid"]);
+    expect(await o.settleOnline({ ref: "nope", amount: due, paid: true })).toEqual({ ok: false, error: "платёж nope не найден" });
+
+    const inv = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 10 }], start: "invoice" }, null));
+    expect(await o.openOnlinePayment(inv.id, "C", due)).toEqual({ ok: false, error: "Счёт Kaspi уже выставлен — оплатите его в приложении Kaspi" });
+  });
+
   it("a booking keeps the grid of its day for any prepayment % (К28)", async () => {
-    const { id } = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 4 }], start: "hold" }, actor)); // 200 ₸ at 40 %
+    const { id } = ok(await o.createOrder({ ...base, pickupDate: "2027-03-06", lines: [{ productId: pink, qtyPacks: 4 }], start: "hold" }, actor)); // 200 ₸
     // booked two days ago; since then the grid went up
     const lockDay = addDays(almatyDay(new Date()), -2);
     const then = new Date(Date.now() - 2 * 86_400_000);
     await db.update(s.orders).set({ priceLockedAt: then }).where(eq(s.orders.id, id));
     await db.update(s.orderItems).set({ createdAt: then }).where(eq(s.orderItems.orderId, id));
-    await db.update(s.priceRules).set({ dateTo: lockDay }).where(eq(s.priceRules.tulipType, "classic"));
+    await db.update(s.priceRules).set({ dateTo: lockDay });
     await db.insert(s.priceRules).values([
-      { seasonId, tulipType: "classic", dateFrom: addDays(lockDay, 1), dateTo: "2027-03-08", prepaymentMinPct: 40, prepaymentMaxPct: 90, pricePerStem: 250 },
-      { seasonId, tulipType: "classic", dateFrom: addDays(lockDay, 1), dateTo: "2027-03-08", prepaymentMinPct: 100, prepaymentMaxPct: 100, pricePerStem: 230 },
+      { seasonId, dateFrom: addDays(lockDay, 1), dateTo: "2027-03-08", minStems: 120, pricePerStem: 250 },
+      { seasonId, dateFrom: addDays(lockDay, 1), dateTo: "2027-03-08", minStems: 1_000, pricePerStem: 230 },
     ]);
     const total = async () => (await o.orderCard(id))!.order.total; // opening the card reprices
     expect(await total()).toBe(120 * 200);
     ok(await o.setPrepaymentPct(id, 100, actor));
-    expect(await total()).toBe(120 * 180); // the 100 % price of the booking day, not today's 230
+    expect(await total()).toBe(120 * 180); // 10 % off the booking day's 200, not off today's 250
     ok(await o.setPrepaymentPct(id, 60, actor));
     expect(await total()).toBe(120 * 200);
 
@@ -337,17 +382,17 @@ describe.skipIf(!enabled)("orders service", async () => {
   });
 
   it("100 % at least 30 days before pickup takes the season's 10 % off; another % or a nearer date pays the grid price (review 12.11.2026, Ц2)", async () => {
-    // doubles: one price for any prepayment, 300 ₸
+    // one price for any prepayment, 200 ₸
     const { id } = ok(await o.createOrder({ ...base, pct: 100, pickupDate: "2027-03-06", lines: [{ productId: white, qtyPacks: 4 }] }, actor));
     const total = async (orderId: string) => (await o.orderCard(orderId))!.order.total; // opening the card reprices
-    expect(await total(id)).toBe(120 * 270);
+    expect(await total(id)).toBe(120 * 180);
     ok(await o.setPrepaymentPct(id, 40, actor));
-    expect(await total(id)).toBe(120 * 300);
+    expect(await total(id)).toBe(120 * 200);
 
     const today = almatyDay(new Date());
     await db.update(s.seasons).set({ pickupFrom: today, pickupTo: addDays(today, 40) });
     const near = ok(await o.createOrder({ ...base, phone: "+77770000003", pct: 100, pickupDate: addDays(today, 29), lines: [{ productId: white, qtyPacks: 4 }] }, actor));
-    expect(await total(near.id)).toBe(120 * 300);
+    expect(await total(near.id)).toBe(120 * 200);
   });
 
   it("cancels with a reason and frees the stock", async () => {
@@ -367,9 +412,9 @@ describe.skipIf(!enabled)("orders service", async () => {
   });
 
   it("adds packs to a locked order at today's price as a new line", async () => {
-    const { id } = await placed({ ...base, pct: 100, lines: [{ productId: pink, qtyPacks: 4 }] }); // 180 ₸
+    const { id } = await placed({ ...base, pct: 100, pickupDate: "2027-03-06", lines: [{ productId: pink, qtyPacks: 4 }] }); // 200 − 10 % = 180 ₸
     ok(await o.recordPayment(id, { amount: 21_600, method: "cash", paid: true, invoiceRef: "", note: "" }, actor));
-    await db.update(s.priceRules).set({ pricePerStem: 190 }).where(eq(s.priceRules.pricePerStem, 180));
+    await db.update(s.priceRules).set({ pricePerStem: 211 }).where(eq(s.priceRules.pricePerStem, 200)); // − 10 % = 190
     const [item] = await db.select().from(s.orderItems).where(eq(s.orderItems.orderId, id));
     ok(await o.editItems(id, { existing: [{ itemId: item.id, qtyPacks: 6 }], added: [] }, actor));
     const items = await db.select().from(s.orderItems).where(eq(s.orderItems.orderId, id));

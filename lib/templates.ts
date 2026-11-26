@@ -24,6 +24,7 @@ export type OrderView = {
   balance: number;
   paid: number;
   invoice: number; // a Kaspi invoice issued and still awaited, 0 if none
+  payUrl?: string | null; // the order page with the card button while something is due (spec §20); none = online payment off
   priceDay: string; // the grid day the price is by: the lock day or today
   prepayOff: number; // % off for a 100 % prepayment well before pickup (review 12.11.2026, Ц2); 0 = none
   phone: string;
@@ -43,6 +44,7 @@ export const ORDER_TEMPLATES = {
 export type OrderTemplate = keyof typeof ORDER_TEMPLATES;
 
 const toPay = (balance: number) => (balance > 0 ? `К доплате ${tenge(balance)}` : "Заказ оплачен полностью");
+const byCard = (o: OrderView) => (o.payUrl ? ` Или картой онлайн: ${o.payUrl}` : "");
 
 export function orderText(key: OrderTemplate, o: OrderView): string {
   const pickup = o.pickupDate ? `${dmy(o.pickupDate)}${o.pickupTime ? ` ${hhmm(o.pickupTime)}` : ""}` : null;
@@ -62,7 +64,7 @@ export function orderText(key: OrderTemplate, o: OrderView): string {
           : o.invoice > 0
             ? `Счёт Kaspi на ${tenge(o.invoice)} (предоплата ${o.pct} %) выставлен на номер ${o.phone}, ожидается оплата. Бронь до ${hold}.`
             : o.holdUntil
-              ? `Бронь до ${hold}. Чтобы её закрепить, внесите предоплату ${o.pct} % — ${tenge(o.prepaymentDue)}: наличными или по счёту Kaspi на номер ${o.phone}. Без предоплаты бронь снимется сама.`
+              ? `Бронь до ${hold}. Чтобы её закрепить, внесите предоплату ${o.pct} % — ${tenge(o.prepaymentDue)}: наличными или по счёту Kaspi на номер ${o.phone}.${byCard(o)} Без предоплаты бронь снимется сама.`
               : `Проверю наличие и подтвержу бронь, счёт Kaspi выставлю на номер ${o.phone}.`,
         pickup
           ? o.pickupMethod === "delivery"
@@ -74,9 +76,9 @@ export function orderText(key: OrderTemplate, o: OrderView): string {
         .join("\n");
     }
     case "payment_reminder":
-      return `Напоминаю по заказу ${o.number}: бронь держится до ${o.holdUntil ? dmyhm(o.holdUntil) : "—"}. Предоплата ${tenge(o.prepaymentDue)} по счёту Kaspi. После срока цветы вернутся в продажу.`;
+      return `Напоминаю по заказу ${o.number}: бронь держится до ${o.holdUntil ? dmyhm(o.holdUntil) : "—"}. Предоплата ${tenge(o.prepaymentDue)} по счёту Kaspi.${byCard(o)} После срока цветы вернутся в продажу.`;
     case "pickup_reminder":
-      return `Завтра ${pickup ?? ""} выдача заказа ${o.number}: ${short(o.lines)}. ${toPay(o.balance)}${o.balance > 0 ? " (нал или Kaspi)" : ""}. Теплица открыта ${o.pickupHours}.`;
+      return `Завтра ${pickup ?? ""} выдача заказа ${o.number}: ${short(o.lines)}. ${toPay(o.balance)}${o.balance > 0 ? " (нал или Kaspi)" : ""}.${byCard(o)} Теплица открыта ${o.pickupHours}.`;
     case "ready":
       return `Заказ ${o.number} собран и ждёт вас: ${short(o.lines)}. ${toPay(o.balance)}. Выдача ${o.pickupHours}, ${PLACE}.`;
   }

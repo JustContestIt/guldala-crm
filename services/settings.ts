@@ -50,7 +50,7 @@ export async function createSeason(f: SeasonFields): Promise<Res & { id?: string
 
 // The pack size is set on the Склад (setPackSize), so the season form keeps the one it has
 // The pack lives on the Склад, the 100 % discount by the price grid: the season form keeps what it doesn't show
-export type SeasonForm = Omit<SeasonSettings, "pack_size" | "full_prepay_discount_pct" | "full_prepay_min_days">;
+export type SeasonForm = Omit<SeasonSettings, "pack_size" | "full_prepay_discount_pct" | "full_prepay_min_days" | "negotiable_from_stems">;
 
 export async function updateSeason(id: string, f: SeasonFields, form: SeasonForm): Promise<Res> {
   const cur = await getSeason(id);
@@ -62,15 +62,17 @@ export async function updateSeason(id: string, f: SeasonFields, form: SeasonForm
   return ok;
 }
 
-// «Скидка за 100 % предоплату» by the price grid (review 12.11.2026, Ц2): 0 % turns it off
-export async function setPrepayDiscount(seasonId: string, pct: number, days: number): Promise<Res> {
+// Above the price grid: «Скидка за 100 % предоплату» (review 12.11.2026, Ц2), 0 % turns it off; «Цена договорная от, шт»
+// (Tatiana 27.11.2026), 0 — never
+export async function setPriceTerms(seasonId: string, pct: number, days: number, negotiableFrom: number): Promise<Res> {
   if (!Number.isInteger(pct) || pct < 0 || pct > 50) return no("Скидка — целое число от 0 до 50 %");
   if (!Number.isInteger(days) || days < 0 || days > 365) return no("Дней до выдачи — целое число от 0 до 365");
+  if (!Number.isInteger(negotiableFrom) || negotiableFrom < 0) return no("Цена договорная от — целое число штук, 0 — никогда");
   const season = await getSeason(seasonId);
   if (!season) return no("Сезон не найден");
   await db
     .update(seasons)
-    .set({ settings: { ...season.settings, full_prepay_discount_pct: pct, full_prepay_min_days: days } })
+    .set({ settings: { ...season.settings, full_prepay_discount_pct: pct, full_prepay_min_days: days, negotiable_from_stems: negotiableFrom } })
     .where(eq(seasons.id, seasonId));
   return ok;
 }
@@ -98,9 +100,9 @@ export async function setSeasonStatus(id: string, status: "planning" | "open" | 
   return ok;
 }
 
-const ruleKey = (r: GridRule) => `${r.tulipType}|${r.dateFrom}|${r.dateTo}|${r.prepaymentMinPct}|${r.prepaymentMaxPct}`;
+const ruleKey = (r: GridRule) => `${r.dateFrom}|${r.dateTo}|${r.minStems}`;
 
-// Replaces the season grid. A rule with the same type, period and band keeps its id (order items point at it).
+// Replaces the season grid. A rule with the same period and «от, шт» keeps its id (order items point at it).
 export async function saveGrid(seasonId: string, rows: GridRule[]): Promise<Res> {
   const problems = gridProblems(rows);
   if (problems.length) return no(problems.join(". "));

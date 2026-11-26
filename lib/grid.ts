@@ -1,26 +1,23 @@
-// Price grid as Tatiana thinks of it: periods × prepayment bands × type. Stored as flat price_rules.
+// Price grid as Tatiana thinks of it: periods × «от N шт» in the order → price per flower, one for classic and double
+// (27.11.2026). Stored as flat price_rules.
 import type { Rule, TulipType } from "./calc";
 
 export const TYPES: TulipType[] = ["classic", "double"];
 export type GridRule = Omit<Rule, "id">;
-export type Matrix = { periods: { from: string; to: string }[]; bands: { min: number; max: number }[]; cells: Map<string, number> };
+export type Matrix = { periods: { from: string; to: string }[]; bands: number[]; cells: Map<string, number> };
 
-export const cellName = (t: TulipType, p: number, b: number) => `cell:${t}:${p}:${b}`;
+export const cellName = (p: number, b: number) => `cell:${p}:${b}`;
 
 export function toMatrix(rules: GridRule[]): Matrix {
   const periods = [...new Set(rules.map((r) => `${r.dateFrom}|${r.dateTo}`))].sort().map((s) => {
     const [from, to] = s.split("|");
     return { from, to };
   });
-  const bands = [...new Set(rules.map((r) => `${r.prepaymentMinPct}|${r.prepaymentMaxPct}`))]
-    .map((s) => s.split("|").map(Number))
-    .sort((a, b) => a[0] - b[0] || a[1] - b[1])
-    .map(([min, max]) => ({ min, max }));
+  const bands = [...new Set(rules.map((r) => r.minStems))].sort((a, b) => a - b);
   const cells = new Map<string, number>();
   for (const r of rules) {
     const p = periods.findIndex((x) => x.from === r.dateFrom && x.to === r.dateTo);
-    const b = bands.findIndex((x) => x.min === r.prepaymentMinPct && x.max === r.prepaymentMaxPct);
-    cells.set(cellName(r.tulipType, p, b), r.pricePerStem);
+    cells.set(cellName(p, bands.indexOf(r.minStems)), r.pricePerStem);
   }
   return { periods, bands, cells };
 }
@@ -28,20 +25,20 @@ export function toMatrix(rules: GridRule[]): Matrix {
 const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 const whole = (s: string) => (/^\d+$/.test(s) ? Number(s) : NaN);
 
-// Form fields: bmin/bmax and pfrom/pto lists, cell:<type>:<period>:<band>, delb/delp = indexes to drop.
+// Form fields: bmin and pfrom/pto lists, cell:<period>:<band>, delb/delp = indexes to drop.
 // Blank bands, periods and cells are skipped: a blank cell means «no price» for that combination.
 export function fromForm(fd: FormData): { rows: GridRule[] } | { error: string } {
-  const list = (k: string) => fd.getAll(k).map((v) => String(v).trim());
-  const [bmin, bmax, pfrom, pto] = ["bmin", "bmax", "pfrom", "pto"].map(list);
+  const list = (k: string) => fd.getAll(k).map((v) => String(v).trim().replace(/\s/g, ""));
+  const [bmin, pfrom, pto] = ["bmin", "pfrom", "pto"].map(list);
   const delb = new Set(list("delb"));
   const delp = new Set(list("delp"));
 
-  const bands: { i: number; min: number; max: number }[] = [];
+  const bands: { i: number; min: number }[] = [];
   for (let i = 0; i < bmin.length; i++) {
-    if (delb.has(String(i)) || (!bmin[i] && !bmax[i])) continue;
-    const [min, max] = [whole(bmin[i]), whole(bmax[i] || bmin[i])];
-    if (Number.isNaN(min) || Number.isNaN(max)) return { error: `Полоса ${bands.length + 1}: % предоплаты «от» и «до» — целые числа` };
-    bands.push({ i, min, max });
+    if (delb.has(String(i)) || !bmin[i]) continue;
+    const min = whole(bmin[i]);
+    if (!(min > 0)) return { error: `Объём ${bands.length + 1}: «от, шт» — целое число больше нуля` };
+    bands.push({ i, min });
   }
   const periods: { j: number; from: string; to: string }[] = [];
   for (let j = 0; j < pfrom.length; j++) {
@@ -52,13 +49,12 @@ export function fromForm(fd: FormData): { rows: GridRule[] } | { error: string }
 
   const rows: GridRule[] = [];
   for (const p of periods)
-    for (const b of bands)
-      for (const t of TYPES) {
-        const v = String(fd.get(cellName(t, p.j, b.i)) ?? "").trim();
-        if (!v) continue;
-        const price = whole(v.replace(/\s/g, ""));
-        if (!(price > 0)) return { error: `Цена ${p.from}…${p.to}, ${b.min}–${b.max} %: целое число больше нуля` };
-        rows.push({ tulipType: t, dateFrom: p.from, dateTo: p.to, prepaymentMinPct: b.min, prepaymentMaxPct: b.max, pricePerStem: price });
-      }
+    for (const b of bands) {
+      const v = String(fd.get(cellName(p.j, b.i)) ?? "").replace(/\s/g, "");
+      if (!v) continue;
+      const price = whole(v);
+      if (!(price > 0)) return { error: `Цена ${p.from}…${p.to}, от ${b.min} шт: целое число больше нуля` };
+      rows.push({ dateFrom: p.from, dateTo: p.to, minStems: b.min, pricePerStem: price });
+    }
   return { rows };
 }

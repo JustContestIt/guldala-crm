@@ -1,15 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cellName, fromForm, toMatrix, type GridRule } from "./grid";
 
-const rule = (o: Partial<GridRule>): GridRule => ({
-  tulipType: "classic",
-  dateFrom: "2026-10-20",
-  dateTo: "2026-12-31",
-  prepaymentMinPct: 40,
-  prepaymentMaxPct: 60,
-  pricePerStem: 200,
-  ...o,
-});
+const rule = (o: Partial<GridRule>): GridRule => ({ dateFrom: "2026-10-20", dateTo: "2027-01-31", minStems: 150, pricePerStem: 390, ...o });
 
 const form = (fields: [string, string][]) => {
   const fd = new FormData();
@@ -21,24 +13,17 @@ describe("price grid matrix", () => {
   it("round-trips rules through the matrix form", () => {
     const rules = [
       rule({}),
-      rule({ prepaymentMinPct: 100, prepaymentMaxPct: 100, pricePerStem: 180 }),
-      rule({ tulipType: "double", pricePerStem: 300 }),
-      rule({ dateFrom: "2027-01-01", dateTo: "2027-01-31", pricePerStem: 220 }),
+      rule({ minStems: 1_000, pricePerStem: 350 }),
+      rule({ dateFrom: "2027-02-01", dateTo: "2027-03-08", pricePerStem: 420 }),
     ];
     const m = toMatrix(rules);
     expect(m.periods).toEqual([
-      { from: "2026-10-20", to: "2026-12-31" },
-      { from: "2027-01-01", to: "2027-01-31" },
+      { from: "2026-10-20", to: "2027-01-31" },
+      { from: "2027-02-01", to: "2027-03-08" },
     ]);
-    expect(m.bands).toEqual([
-      { min: 40, max: 60 },
-      { min: 100, max: 100 },
-    ]);
+    expect(m.bands).toEqual([150, 1_000]);
     const fields: [string, string][] = [
-      ...m.bands.flatMap((b): [string, string][] => [
-        ["bmin", String(b.min)],
-        ["bmax", String(b.max)],
-      ]),
+      ...m.bands.map((b): [string, string] => ["bmin", String(b)]),
       ...m.periods.flatMap((p): [string, string][] => [
         ["pfrom", p.from],
         ["pto", p.to],
@@ -47,26 +32,30 @@ describe("price grid matrix", () => {
     ];
     const r = fromForm(form(fields));
     expect("rows" in r && r.rows).toEqual(expect.arrayContaining(rules));
-    expect("rows" in r && r.rows.length).toBe(4);
+    expect("rows" in r && r.rows.length).toBe(3);
   });
 
-  it("skips blank and deleted bands and periods, rejects bad cells", () => {
+  it("skips blank and deleted bands and periods, reads «10 000», rejects bad cells", () => {
     const base: [string, string][] = [
-      ["bmin", "40"],
-      ["bmax", "60"],
+      ["bmin", "150"],
+      ["bmin", "10 000"],
       ["bmin", ""],
-      ["bmax", ""],
+      ["delb", "1"],
       ["pfrom", "2026-10-20"],
-      ["pto", "2026-12-31"],
-      ["pfrom", "2027-01-01"],
       ["pto", "2027-01-31"],
+      ["pfrom", "2027-02-01"],
+      ["pto", "2027-03-08"],
       ["delp", "1"],
-      [cellName("classic", 0, 0), "200"],
-      [cellName("classic", 1, 0), "220"],
+      [cellName(0, 0), "390"],
+      [cellName(0, 1), "320"],
+      [cellName(1, 0), "420"],
     ];
-    const r = fromForm(form(base));
-    expect(r).toEqual({ rows: [rule({})] });
-    expect(fromForm(form([...base, [cellName("double", 0, 0), "abc"]]))).toHaveProperty("error");
-    expect(fromForm(form([["bmin", "40"], ["bmax", "60"], ["pfrom", "2026-10-20"], ["pto", ""]]))).toHaveProperty("error");
+    expect(fromForm(form(base))).toEqual({ rows: [rule({})] });
+    expect(fromForm(form([["bmin", "10 000"], ["pfrom", "2026-10-20"], ["pto", "2027-01-31"], [cellName(0, 0), "320"]]))).toEqual({
+      rows: [rule({ minStems: 10_000, pricePerStem: 320 })],
+    });
+    expect(fromForm(form([...base, ["bmin", "5000"], [cellName(0, 3), "abc"]]))).toHaveProperty("error");
+    expect(fromForm(form([["bmin", "0"]]))).toHaveProperty("error");
+    expect(fromForm(form([["bmin", "150"], ["pfrom", "2026-10-20"], ["pto", ""]]))).toHaveProperty("error");
   });
 });

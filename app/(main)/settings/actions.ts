@@ -72,7 +72,7 @@ export async function discountAction(_: FormState, fd: FormData): Promise<FormSt
   await requireOwner();
   const seasonId = uuid(fd, "seasonId");
   if (!seasonId) return { error: "Сезон не найден" };
-  return answer(await svc.setPrepayDiscount(seasonId, int(fd, "discountPct"), int(fd, "discountDays")), "Скидка сохранена");
+  return answer(await svc.setPriceTerms(seasonId, int(fd, "discountPct"), int(fd, "discountDays"), int(fd, "negotiableFrom")), "Сохранено");
 }
 
 export async function packSizeAction(_: FormState, fd: FormData): Promise<FormState> {

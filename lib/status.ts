@@ -44,5 +44,9 @@ export const DROP_LABEL: Partial<Record<Status, string>> = {
 
 export const ACTIVE: Status[] = ["new", "confirmed", "prepaid", "ready"];
 
+// The confirm question for an awaited payment: a Kaspi invoice Tatiana sent, or a card payment the client started on the site (spec §20)
+export const invoicePaidQ = (method: string, amount: string) =>
+  method === "online" ? `оплата картой ${amount} поступила?` : `счёт Kaspi ${amount} оплачен?`;
+
 // Statuses in which money can still be recorded against the order
 export const PAYABLE: Status[] = ["confirmed", "prepaid", "ready", "issued"];

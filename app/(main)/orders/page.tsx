@@ -8,7 +8,7 @@ import { db } from "@/db";
 import { seasons } from "@/db/schema";
 import { balanceOf, BOARD, dueOf, groupBoard, left, waiting } from "@/lib/board";
 import { prettyPhone, tenge } from "@/lib/format";
-import { DROP_LABEL, STATUS_HINT, STATUS_LABEL } from "@/lib/status";
+import { DROP_LABEL, invoicePaidQ, STATUS_HINT, STATUS_LABEL } from "@/lib/status";
 import { currentSeason } from "@/services/catalog";
 import { orderList, pendingInvoices, type OrderListRow } from "@/services/orders";
 
@@ -18,7 +18,7 @@ const who = (r: { company: string | null; name: string; phone?: string }) => r.c
 const small = "min-h-9 w-full text-xs";
 
 // The one next step of a card, a tap away from the board; anything else is on the order card
-function NextStep({ r, invoice, ready }: { r: OrderListRow; invoice?: { id: string; amount: number }; ready: boolean }) {
+function NextStep({ r, invoice, ready }: { r: OrderListRow; invoice?: { id: string; amount: number; method: string }; ready: boolean }) {
   const bal = balanceOf(r);
   if (r.status === "prepaid" && ready)
     // packed and waiting for the client; a client who comes earlier is issued from the order card or by a drag to «Выдан»
@@ -42,7 +42,7 @@ function NextStep({ r, invoice, ready }: { r: OrderListRow; invoice?: { id: stri
     return invoice ? (
       <ActionForm toast action={invoiceAction} className="">
         <input type="hidden" name="paymentId" value={invoice.id} />
-        <Submit className={`btn-primary ${small}`} confirm={`${r.number}: счёт Kaspi ${tenge(invoice.amount)} оплачен?`}>
+        <Submit className={`btn-primary ${small}`} confirm={`${r.number}: ${invoicePaidQ(invoice.method, tenge(invoice.amount))}`}>
           Счёт оплачен
         </Submit>
       </ActionForm>
@@ -161,6 +161,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                   data-balance={balanceOf(r)}
                   data-invoice={invoiceOf.get(r.id)?.id}
                   data-invoice-amount={invoiceOf.get(r.id)?.amount}
+                  data-invoice-method={invoiceOf.get(r.id)?.method}
                   className="w-56 shrink-0 snap-start select-none [-webkit-touch-callout:none] lg:w-auto lg:cursor-grab"
                 >
                   <div className="card flex h-full flex-col gap-2 p-3 text-sm">

@@ -55,32 +55,14 @@ async function main() {
     .insert(s.stockPlans)
     .values(ps.map((p) => ({ seasonId: season.id, productId: p.id, plannedStems: p.tulipType === "classic" ? 3000 : 900 })));
 
-  // §18 grid stub: price per stem, ₸ — [classic, double] for bands 40–60 / 70–90 / 100
-  const grid = [
-    ["2026-10-20", "2026-12-31", [200, 300], [190, 290], [180, 280]],
-    ["2027-01-01", "2027-01-31", [220, 330], [210, 320], [200, 310]],
-    ["2027-02-01", "2027-02-20", [250, 370], [240, 360], [230, 350]],
-    ["2027-02-21", "2027-03-08", [300, 450], [290, 440], [280, 430]],
-  ] as const;
-  const bands = [
-    [40, 60],
-    [70, 90],
-    [100, 100],
-  ];
+  // Tatiana's grid of 27.11.2026: by the whole order's size, one price for classic and double, one period
   await db.insert(s.priceRules).values(
-    grid.flatMap(([dateFrom, dateTo, ...prices]) =>
-      prices.flatMap((pair, b) =>
-        (["classic", "double"] as const).map((tulipType, t) => ({
-          seasonId: season.id,
-          tulipType,
-          dateFrom,
-          dateTo,
-          prepaymentMinPct: bands[b][0],
-          prepaymentMaxPct: bands[b][1],
-          pricePerStem: pair[t],
-        })),
-      ),
-    ),
+    [
+      [150, 390],
+      [1_000, 350],
+      [5_000, 330],
+      [10_000, 320],
+    ].map(([minStems, pricePerStem]) => ({ seasonId: season.id, dateFrom: "2026-10-20", dateTo: "2027-03-08", minStems, pricePerStem })),
   );
 
   const shops = [

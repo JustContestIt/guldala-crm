@@ -3,12 +3,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { BackLink, Field } from "@/components/ui";
+import { num } from "@/lib/format";
 import { db } from "@/db";
 import { seasons } from "@/db/schema";
 import { requireOwner } from "@/lib/auth";
-import { cellName, toMatrix, TYPES } from "@/lib/grid";
+import { cellName, toMatrix } from "@/lib/grid";
 import { currentSeason, seasonRules } from "@/services/catalog";
-import { prepayDiscountTerms } from "@/lib/settings";
+import { negotiableFrom, prepayDiscountTerms } from "@/lib/settings";
 import { discountAction, saveGridAction } from "../actions";
 
 export const metadata: Metadata = { title: "Сетка цен" };
@@ -26,7 +27,7 @@ export default async function PricesPage({ searchParams }: { searchParams: Promi
       </p>
     );
   const grid = toMatrix(await seasonRules(season.id));
-  const bands = [...grid.bands, null]; // + a blank one for a new band
+  const bands = [...grid.bands, null]; // + a blank one for a new «от, шт»
   const periods = [...grid.periods, null];
   const off = prepayDiscountTerms(season.settings);
 
@@ -44,7 +45,7 @@ export default async function PricesPage({ searchParams }: { searchParams: Promi
         </div>
       )}
       <section className="card space-y-3">
-        <h2>Скидка за 100 % предоплату</h2>
+        <h2>Скидка за 100 % предоплату и договорная цена</h2>
         <p className="text-sm text-muted">
           Цена из сетки одна для любой предоплаты. Только при 100 % и если до даты выдачи не меньше указанных дней, цена за штуку ниже на этот
           процент. 0 % — скидки нет.
@@ -59,30 +60,33 @@ export default async function PricesPage({ searchParams }: { searchParams: Promi
               <input name="discountDays" inputMode="numeric" defaultValue={off.days} className="input" />
             </Field>
           </div>
-          <Submit>Сохранить скидку</Submit>
+          <Field label="Цена договорная от, шт">
+            <input name="negotiableFrom" inputMode="numeric" defaultValue={negotiableFrom(season.settings)} className="input" />
+          </Field>
+          <p className="text-sm text-muted">Такой заказ сайт и бот не принимают — клиент пишет вам. 0 — без ограничения.</p>
+          <Submit>Сохранить</Submit>
         </ActionForm>
       </section>
       <section className="card space-y-3">
         <h2>Цена за штуку, ₸</h2>
         <p className="text-sm text-muted">
-          Период заказа × полоса предоплаты × тип. Одна полоса 40–100 % — одна цена для любой предоплаты. Пустая клетка — цены нет. Пустые полоса и период внизу — для новых.
+          Период заказа × объём всего заказа. Цена одна для классических и махровых и для любой предоплаты. Заказ берёт цену самого большого
+          «от, шт», до которого дотянул. Пустая клетка — цены нет. Пустые объём и период внизу — для новых.
         </p>
         <ActionForm action={saveGridAction} className="space-y-3">
           <input type="hidden" name="seasonId" value={season.id} />
           <fieldset className="space-y-2">
-            <legend className="label">Полосы предоплаты, %</legend>
+            <legend className="label">Объём заказа, от … шт</legend>
             {bands.map((b, i) => (
               <div key={i} className="flex items-center gap-2">
-                <input name="bmin" inputMode="numeric" aria-label="Предоплата от, %" placeholder="от" defaultValue={b?.min} className="input w-20" />
-                <span>–</span>
-                <input name="bmax" inputMode="numeric" aria-label="Предоплата до, %" placeholder="до" defaultValue={b?.max} className="input w-20" />
+                <input name="bmin" inputMode="numeric" aria-label="Объём заказа от, шт" placeholder="от, шт" defaultValue={b ?? undefined} className="input w-32" />
                 {b ? (
                   <label className="flex items-center gap-1 text-sm text-muted">
                     <input type="checkbox" name="delb" value={i} className="size-5" />
                     удалить
                   </label>
                 ) : (
-                  <span className="text-sm text-muted">новая</span>
+                  <span className="text-sm text-muted">новый</span>
                 )}
               </div>
             ))}
@@ -97,26 +101,23 @@ export default async function PricesPage({ searchParams }: { searchParams: Promi
               <table className="w-full text-sm">
                 <thead className="text-left text-muted">
                   <tr>
-                    <th className="pr-2 font-normal">Предоплата</th>
-                    <th className="font-normal">Классика</th>
-                    <th className="font-normal">Махровые</th>
+                    <th className="pr-2 font-normal">Объём заказа</th>
+                    <th className="font-normal">Цена за штуку</th>
                   </tr>
                 </thead>
                 <tbody>
                   {bands.map((b, i) => (
                     <tr key={i}>
-                      <td className="pr-2 text-muted">{b ? `${b.min}–${b.max}` : "новая"}</td>
-                      {TYPES.map((t) => (
-                        <td key={t} className="py-1 pr-2">
-                          <input
-                            name={cellName(t, j, i)}
-                            inputMode="numeric"
-                            aria-label={`${t === "classic" ? "Классика" : "Махровые"}, ${b ? `${b.min}–${b.max} %` : "новая полоса"}`}
-                            defaultValue={p && b ? grid.cells.get(cellName(t, j, i)) : undefined}
-                            className="input min-h-10 py-1 font-semibold"
-                          />
-                        </td>
-                      ))}
+                      <td className="pr-2 text-muted">{b ? `от ${num(b)} шт` : "новый"}</td>
+                      <td className="py-1 pr-2">
+                        <input
+                          name={cellName(j, i)}
+                          inputMode="numeric"
+                          aria-label={`Цена, ${b ? `от ${b} шт` : "новый объём"}`}
+                          defaultValue={p && b ? grid.cells.get(cellName(j, i)) : undefined}
+                          className="input min-h-10 py-1 font-semibold"
+                        />
+                      </td>
                     </tr>
                   ))}
                 </tbody>

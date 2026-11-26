@@ -9,16 +9,16 @@ import { db } from "@/db";
 import { assistantRuns, clients, conversations, messages, orders, type RunStep } from "@/db/schema";
 import { chatAllowed, messaging, type MessagingProvider } from "@/integrations/messaging";
 import { DEFAULT_EFFORT, DEFAULT_MODEL, EFFORTS, respond, type Effort, type Model, type Tool } from "@/integrations/openai";
-import type { TulipType } from "@/lib/calc";
 import { toCsv } from "@/lib/csv";
 import { almatyDay, dmhm, dmyhm, prettyPhone, tenge } from "@/lib/format";
 import { num, obj, str } from "@/lib/json";
 import { computeQuote, type ProductOpt } from "@/lib/quote";
+import { negotiableFrom, prepayDiscountTerms } from "@/lib/settings";
 import { STATUS_LABEL } from "@/lib/status";
 import { BOT_GREETING } from "@/lib/templates";
 import { currentSeason, productOpts, seasonRules, tulips, type Season } from "./catalog";
 import { sendDraft, type Inbound } from "./messages";
-import { createPrefill, createSiteOrder, seasonCurrent, SITE_PCTS } from "./public";
+import { createPrefill, createSiteOrder, seasonCurrent } from "./public";
 import { readState, saveState } from "./settings";
 
 const SETTLE_MS = 5_000; // clients send two or three messages in a row: one answer to all of them
@@ -112,14 +112,14 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
     if (!sc) return { error: "Сезона нет — передай вопрос Татьяне" };
     const names = new Map((await tulips()).map((p) => [p.id, p.name]));
     const today = almatyDay(new Date());
-    const prices = (type: TulipType) => {
-      const now = sc.priceGrid.filter((g) => g.type === type && g.periodEnd >= today); // the grid goes by period, earliest first
-      return { ...Object.fromEntries(SITE_PCTS.map((p) => [`${p}%`, now.find((g) => g.prepaymentPct === p)?.pricePerStem ?? null])), until: now[0]?.periodEnd ?? null };
-    };
+    const until = sc.priceGrid.map((g) => g.periodEnd).filter((e) => e >= today).sort()[0] ?? null; // today's period
     return {
       saleOpen: sc.season.saleOpen,
       colors: sc.stock.map((x) => ({ color: names.get(x.productId), stock: WORD[x.status as keyof typeof WORD] })),
-      pricePerStemToday: { classic: prices("classic"), double: prices("double") },
+      // one price for classic and double, by the whole order's size (27.11.2026)
+      pricePerStemToday: sc.priceGrid.filter((g) => g.periodEnd === until).map((g) => ({ fromStems: g.minStems, price: g.pricePerStem })),
+      until,
+      negotiableFromStems: sc.season.negotiableFrom || null,
     };
   },
 
@@ -142,7 +142,8 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
         ...(a.pickupDate && !date ? ["Дата вывоза — в виде ГГГГ-ММ-ДД"] : []),
         ...q.problems,
         ...q.shortages.map(wordsOnly),
-        ...(q.priced.missing.length ? ["Нет цены на сегодня — передай вопрос Татьяне"] : []),
+        ...(q.priced.missing ? ["Нет цены на сегодня — передай вопрос Татьяне"] : []),
+        ...(q.negotiable ? [`От ${negotiableFrom(s.settings)} шт цена договорная — заказ не оформляй, передай Татьяне (handoff)`] : []),
       ],
     };
   },
@@ -258,6 +259,7 @@ async function instructions(season: Season) {
     `- Предоплата — от ${s.prepayment_min_pct} до ${s.prepayment_max_pct} %, шаг ${s.prepayment_step} %.`,
     `- Без предоплаты бронь держится ${s.hold_days} дн. Цена фиксируется ${s.price_lock_on === "prepaid" ? "при предоплате" : "при подтверждении брони"}.`,
     `- Каждый заказ Татьяна проверяет и подтверждает сама; до подтверждения товар не отложен.`,
+    `- Цена за штуку одна для классических и махровых и одна при любой предоплате; зависит от размера всего заказа: чем больше штук, тем ниже (сетка — stock_and_prices).${negotiableFrom(s) ? ` От ${negotiableFrom(s)} шт цена договорная — это решает Татьяна (handoff).` : ""}${prepayDiscountTerms(s).pct ? ` За 100 % предоплату не позже чем за ${prepayDiscountTerms(s).days} дн. до вывоза — скидка ${prepayDiscountTerms(s).pct} %.` : ""} Это важнее базы знаний.`,
     `- Пик — ${season.peakDate}. Выдача с ${season.pickupFrom} по ${season.pickupTo}, ${s.pickup_hours}${s.peak_hours_from ? `; с ${s.peak_hours_from} — ${s.pickup_hours_peak}` : ""}.`,
   ];
   return [await promptText("restrictions"), await promptText("knowledge"), facts.join("\n")].join("\n\n");

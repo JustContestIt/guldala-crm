@@ -39,7 +39,8 @@ export const orderChannel = pgEnum("order_channel", ["site", "whatsapp", "instag
 export const orderCreatedBy = pgEnum("order_created_by", ["client", "operator"]);
 export const pickupMethod = pgEnum("pickup_method", ["self_pickup", "delivery"]); // delivery: by Yandex, priced apart (review 12.11.2026, С3)
 export const paymentKind = pgEnum("payment_kind", ["prepayment", "balance", "refund"]);
-export const paymentMethod = pgEnum("payment_method", ["kaspi_invoice", "cash", "bank_transfer"]);
+// online: the client paid on the acquirer's page by a link from the site (spec §20, integrations/payments.ts)
+export const paymentMethod = pgEnum("payment_method", ["kaspi_invoice", "cash", "bank_transfer", "online"]);
 export const paymentStatus = pgEnum("payment_status", ["pending", "paid", "cancelled"]);
 export const eventType = pgEnum("event_type", ["status_change", "payment", "edit", "note", "notification", "stock", "message_sent"]);
 export const actorType = pgEnum("actor_type", ["user", "system", "client"]);
@@ -107,17 +108,15 @@ export const priceRules = pgTable(
     seasonId: uuid()
       .notNull()
       .references(() => seasons.id, { onDelete: "cascade" }),
-    tulipType: tulipType().notNull(),
     dateFrom: date().notNull(),
     dateTo: date().notNull(),
-    prepaymentMinPct: integer().notNull(),
-    prepaymentMaxPct: integer().notNull(),
+    minStems: integer().notNull(), // from this many flowers in the order; one price for classic and double (27.11.2026)
     pricePerStem: integer().notNull(),
     createdAt: createdAt(),
   },
   (t) => [
     check("price_rules_dates", sql`${t.dateFrom} <= ${t.dateTo}`),
-    check("price_rules_pct", sql`${t.prepaymentMinPct} <= ${t.prepaymentMaxPct}`),
+    check("price_rules_stems", sql`${t.minStems} > 0`),
     check("price_rules_price", sql`${t.pricePerStem} > 0`),
   ],
 );
@@ -227,7 +226,7 @@ export const payments = pgTable(
     method: paymentMethod().notNull(),
     status: paymentStatus().notNull(),
     amount: integer().notNull(),
-    invoiceRef: text(),
+    invoiceRef: text(), // Kaspi invoice number, or the acquirer's id of an online payment (the callback carries it)
     paidAt: timestamp({ withTimezone: true }),
     recordedBy: uuid().references(() => users.id),
     note: text().notNull().default(""),

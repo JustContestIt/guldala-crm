@@ -54,14 +54,14 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
         pickupFrom: "2027-03-01",
         pickupTo: "2027-03-08",
         status: "open",
-        settings: { ...DEFAULT_SETTINGS, price_lock_on: "confirmed" },
+        settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, price_lock_on: "confirmed" },
       })
       .returning();
     [{ id: pink }] = await db.insert(s.products).values({ name: "Розовый классический", tulipType: "classic", color: "pink" }).returning();
     await db.insert(s.stockPlans).values({ seasonId: season.id, productId: pink, plannedStems: 3000 });
     // one price for any prepayment; 100 % far enough ahead takes the season's 10 % off (review 12.11.2026, Ц1–Ц2)
     await db.insert(s.priceRules).values([
-      { seasonId: season.id, tulipType: "classic", dateFrom: "2026-01-01", dateTo: "2027-03-08", prepaymentMinPct: 40, prepaymentMaxPct: 100, pricePerStem: 200 },
+      { seasonId: season.id, dateFrom: "2026-01-01", dateTo: "2027-03-08", minStems: 120, pricePerStem: 200 },
     ]);
   });
 

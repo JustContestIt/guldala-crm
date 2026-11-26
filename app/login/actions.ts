@@ -22,9 +22,12 @@ export async function login(_: FormState, fd: FormData): Promise<FormState> {
   const [u] = await db.select().from(users).where(eq(users.login, login));
   if (!u || !(await verifyPassword(str(fd, "password", 200), u.passwordHash))) {
     failures.set(login, { n: (f && f.until > Date.now() ? f.n : 0) + 1, until: Date.now() + LOCK_MS });
+    console.log(`[login] ${login}: неверный логин или пароль`);
     return { error: "Неверный логин или пароль" };
   }
   failures.delete(login);
+  // «заходили ли в CRM?» (Artyom 27.11.2026): docker compose logs app | grep '\[login\]'
+  console.log(`[login] ${login}: вход`);
   (await cookies()).set(SESSION_COOKIE, makeSession(u.id), {
     httpOnly: true,
     sameSite: "lax",

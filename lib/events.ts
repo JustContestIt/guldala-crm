@@ -6,7 +6,7 @@ import { ORDER_TEMPLATES } from "./templates";
 
 type Ev = { type: string; fromStatus: string | null; toStatus: string | null; payload: Record<string, unknown> };
 const st = (s: string | null) => (s ? STATUS_LABEL[s as Status] ?? s : "");
-const METHOD: Record<string, string> = { kaspi_invoice: "Kaspi", cash: "наличные", bank_transfer: "перевод" };
+const METHOD: Record<string, string> = { kaspi_invoice: "Kaspi", cash: "наличные", bank_transfer: "перевод", online: "картой онлайн" };
 const TEMPLATE: Record<string, string> = { ...ORDER_TEMPLATES, quote: "Расчёт", mail: "письмо-подтверждение" };
 
 export function describeEvent(e: Ev): string {
@@ -16,7 +16,10 @@ export function describeEvent(e: Ev): string {
       if (p.created) return `Создан: «${st(e.toStatus)}»${p.shortages ? ` — не хватает: ${p.shortages.join("; ")}` : p.threshold ? ` — от ${tenge(p.threshold)} нужна проверка` : ""}`;
       return `${st(e.fromStatus)} → ${st(e.toStatus)}${p.reason ? `: ${p.reason}` : ""}`;
     case "payment": {
-      const what = { paid: "Оплата", pending: "Выставлен счёт", cancelled: "Отменён счёт" }[p.status as string] ?? "Платёж";
+      const what =
+        p.status === "pending" && p.method === "online"
+          ? "Клиент перешёл к оплате" // the link from the site (spec §20); the callback brings «Оплата»
+          : ({ paid: "Оплата", pending: "Выставлен счёт", cancelled: "Отменён счёт" }[p.status as string] ?? "Платёж");
       return `${what} ${tenge(p.amount)}${p.method ? `, ${METHOD[p.method] ?? p.method}` : ""}${p.invoiceRef ? `, ${p.invoiceRef}` : ""}`;
     }
     case "edit":
@@ -37,6 +40,7 @@ export function describeEvent(e: Ev): string {
     case "note":
       return p.noShow ? `Не приехал за заказом ${dm(p.noShow)}` : "Заметка";
     case "notification":
+      if (p.alert) return p.alert;
       return p.error ? `Не отправилось (${TEMPLATE[p.template] ?? p.template}): ${p.error}` : "Уведомление";
     default:
       return e.type;
