@@ -45,7 +45,7 @@ describe.skipIf(!enabled)("public API", async () => {
         pickupFrom: "2027-03-01",
         pickupTo: "2027-03-08",
         status: "open",
-        settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, peak_hours_from: "2027-03-05" },
+        settings: { ...DEFAULT_SETTINGS, full_prepay_discount_pct: 10, min_order_stems: 120, peak_hours_from: "2027-03-05" }, // the discount on, to test it
       })
       .returning();
     seasonId = season.id;
@@ -85,6 +85,14 @@ describe.skipIf(!enabled)("public API", async () => {
     expect(n.holdUntil).toBeNull();
   });
 
+  it("an ИП without an e-mail: accepted, its name and ИИН/БИН in the comment (client sheet 03.12.2026)", async () => {
+    const client = { company: "", name: "Айгуль", phone: "+77011111114", email: "", legalType: "ip", bin: "123456789012", orgName: "ИП Тестова А.А." };
+    const res = await post(order([{ productId: pink, packs: 4 }], "+77011111114", { client }), "10.0.0.7");
+    expect(res.status).toBe(200);
+    const [o] = await db.select().from(s.orders);
+    expect(o.commentClient).toBe("Счёт на ИП «Тестова А.А.», ИИН/БИН 123456789012");
+  });
+
   it("an invoice for a person and the fridge by the day: in the comment, the total and the order page", async () => {
     const res = await post(order([{ productId: pink, packs: 4 }], "+77011111113", { storage: true, client: { company: "", name: "Айгуль", phone: "+77011111113", email: "a@mail.kz", legalType: "person", bin: "", orgName: "" } }), "10.0.0.6");
     expect(res.status).toBe(200);
@@ -99,9 +107,6 @@ describe.skipIf(!enabled)("public API", async () => {
 
   it("refuses with a human text below the minimum and over stock, the client never gets a `new` order", async () => {
     expect(await (await post(order([{ productId: pink, packs: 3 }]), "10.0.0.3")).json()).toEqual({ error: "Минимальный заказ — 120 шт, сейчас 90" });
-    // the site asks for an e-mail: the confirmation goes there (review 12.11.2026, П1)
-    const noMail = order([{ productId: pink, packs: 4 }], "+77011111119"); // its own phone: the hourly limit counts every try
-    expect(await (await post({ ...noMail, client: { ...noMail.client, email: "" } }, "10.0.0.3")).json()).toEqual({ error: "Укажите почту: на неё придёт подтверждение заказа" });
     const over = await post(order([{ productId: red, packs: 6 }]), "10.0.0.3");
     expect(over.status).toBe(400);
     expect((await over.json()).error).toBe("Не хватает: Красный классический — свободно 5 пач., запрошено 6");

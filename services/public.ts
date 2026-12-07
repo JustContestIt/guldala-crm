@@ -79,8 +79,11 @@ export async function createSiteOrder(o: SiteOrder, channel: Channel = "site") {
   const slot = /^(\d{2}:\d{2})/.exec(o.pickupSlot)?.[1] ?? null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(o.pickupDate) || !slot) return { ok: false as const, error: "Укажите дату и время выдачи" };
   // no BIN field in clients (spec §6): who the invoice is for travels in the comment
-  const t = o.client.legalType;
-  const legal = t === "too" ? `Счёт на ТОО «${o.client.orgName}», БИН ${o.client.bin}` : t === "person" ? "Счёт на физ. лицо" : t === "ip" ? "Счёт на ИП" : "";
+  const { legalType: t, orgName, bin } = o.client;
+  // the site asks an ИП for its name and ИИН/БИН too (client sheet 03.12.2026); the WhatsApp assistant sends neither
+  const ipName = orgName.replace(/^ИП\s+/i, ""); // the line says «ИП» itself
+  const ip = `Счёт на ИП${ipName ? ` «${ipName}»` : ""}${bin ? `, ИИН/БИН ${bin}` : ""}`;
+  const legal = t === "too" ? `Счёт на ТОО «${orgName}», БИН ${bin}` : t === "person" ? "Счёт на физ. лицо" : t === "ip" ? ip : "";
   const r = await createOrder(
     {
       phone: o.client.phone,

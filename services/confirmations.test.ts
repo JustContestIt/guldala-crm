@@ -92,7 +92,7 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
       { pct: 40, total: 24_000, prepayment: 9_600 },
       { pct: 60, total: 24_000, prepayment: 14_400 },
       { pct: 80, total: 24_000, prepayment: 19_200 },
-      { pct: 100, total: 21_600, prepayment: 21_600 },
+      { pct: 100, total: 24_000, prepayment: 24_000 }, // no 100 % discount by default since 03.12.2026
     ]);
   });
 

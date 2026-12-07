@@ -49,7 +49,7 @@ describe.skipIf(!enabled)("orders service", async () => {
         pickupFrom: "2027-03-01",
         pickupTo: "2027-03-08",
         status: "open",
-        settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, peak_hours_from: "2027-03-05" },
+        settings: { ...DEFAULT_SETTINGS, full_prepay_discount_pct: 10, min_order_stems: 120, peak_hours_from: "2027-03-05" }, // the discount on, to test it
       })
       .returning();
     seasonId = season.id;
@@ -157,7 +157,7 @@ describe.skipIf(!enabled)("orders service", async () => {
   });
 
   it("leaves orders from negotiable_from_stems on to Tatiana: the client can't place one, she can", async () => {
-    await db.update(s.seasons).set({ settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, negotiable_from_stems: 600 } });
+    await db.update(s.seasons).set({ settings: { ...DEFAULT_SETTINGS, full_prepay_discount_pct: 10, min_order_stems: 120, negotiable_from_stems: 600 } });
     const lines = [{ productId: pink, qtyPacks: 20 }];
     expect(await o.createOrder({ ...base, createdBy: "client", lines }, null)).toEqual({ ok: false, error: "От 600 шт цена договорная — напишите нам в WhatsApp" });
     expect((await o.createOrder({ ...base, createdBy: "client", lines: [{ productId: pink, qtyPacks: 19 }] }, null)).ok).toBe(true);

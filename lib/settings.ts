@@ -38,7 +38,7 @@ export const DEFAULT_SETTINGS: SeasonSettings = {
   client_notifications: "manual",
   stock_few_below_pct: 30,
   storage_fee_per_day: 1000,
-  full_prepay_discount_pct: 10,
+  full_prepay_discount_pct: 0, // off since 03.12.2026: «условие больше не действует» (Алиям, client sheet)
   full_prepay_min_days: 30,
   negotiable_from_stems: 50_000,
 };

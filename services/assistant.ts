@@ -166,7 +166,6 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
     const orgName = str(a.orgName, 150).replace(/^ТОО\s*/i, "").replace(/^[«"“]+|[»"”]+$/g, ""); // the comment adds «ТОО «…»» itself
     const missing = [
       !cl.name && "имя (сохрани через update_client)",
-      !cl.company && legalType !== "person" && "магазин (сохрани через update_client)", // a person buys without a shop, as on the site
       !l.lines.length && "состав",
       !pickupDate && "дата вывоза",
       !pickupTime && "время вывоза",

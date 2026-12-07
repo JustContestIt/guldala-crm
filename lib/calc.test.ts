@@ -186,18 +186,18 @@ describe("negotiable", () => {
 });
 
 describe("the 100 % prepayment discount (review 12.11.2026, Ц2)", () => {
-  const s = DEFAULT_SETTINGS; // 10 % off, at least 30 days before pickup
+  const s = { ...DEFAULT_SETTINGS, full_prepay_discount_pct: 10 }; // 10 % off, at least 30 days before pickup (off by default since 03.12.2026)
   it("only 100 %, only 30 days or more before pickup, only with a date", () => {
     expect(prepayDiscountPct(s, 100, "2027-02-06", "2027-03-08")).toBe(10); // 30 days
     expect(prepayDiscountPct(s, 100, "2027-02-07", "2027-03-08")).toBe(0); // 29
     expect(prepayDiscountPct(s, 80, "2026-11-12", "2027-03-08")).toBe(0);
     expect(prepayDiscountPct(s, 100, "2026-11-12", null)).toBe(0);
     expect(prepayDiscountPct({ ...s, full_prepay_discount_pct: 0 }, 100, "2026-11-12", "2027-03-08")).toBe(0);
-    // a season saved before 12.11 has no such keys: the defaults apply
+    // a season saved before 12.11 has no such keys: the defaults apply, and the default is no discount (client sheet 03.12.2026)
     const old: Partial<typeof s> = { ...s };
     delete old.full_prepay_discount_pct;
     delete old.full_prepay_min_days;
-    expect(prepayDiscountPct(old as typeof s, 100, "2026-11-12", "2027-03-08")).toBe(10);
+    expect(prepayDiscountPct(old as typeof s, 100, "2026-11-12", "2027-03-08")).toBe(0);
   });
 
   it("priceLines takes it off every stem and reports what it saved", () => {

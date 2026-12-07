@@ -21,7 +21,13 @@ export function letterPdf(title: string, text: string): Promise<Buffer> {
   doc.fontSize(13).text(title).moveDown();
   doc.font(REGULAR).fontSize(11);
   for (const line of text.split("\n")) {
-    if (line) doc.text(line, { lineGap: 2 });
+    // a link as plain text can't be tapped, and wrapped mid-line it broke in two (chat 02.12.2026): its own line, clickable
+    const url = /https?:\/\/\S+/.exec(line);
+    if (url) {
+      const before = line.slice(0, url.index).trim();
+      if (before) doc.text(before, { lineGap: 2 });
+      doc.fillColor("#1f6b45").text(url[0], { link: url[0], underline: true, lineGap: 2 }).fillColor("black");
+    } else if (line) doc.text(line, { lineGap: 2 });
     else doc.moveDown(0.6);
   }
   doc.end();
