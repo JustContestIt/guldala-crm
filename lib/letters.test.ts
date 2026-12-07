@@ -82,4 +82,14 @@ describe("confirmationLetter", () => {
     expect(text).toContain("Скидка: 5 000 ₸");
     expect(letter({ ...order, status: "prepaid", paid: 180_000, balance: 0 }).text).toContain("Заказ оплачен полностью.");
   });
+  it("the HTML letter: the same order in blocks, the logo and the link from the site, nothing of the client's unescaped (client sheet 03.12.2026)", () => {
+    const { html } = confirmationLetter({ ...order, name: "<b>Айгуль</b>" });
+    expect(html).toContain("Ваш заказ забронирован");
+    expect(html).toContain("T-2027-0042");
+    expect(html).toContain('src="https://guldala.tulpan.org/mail/logo.png"');
+    expect(html).toContain('href="https://guldala.tulpan.org/o/abc"');
+    expect(html).toContain("Красные классика");
+    expect(html).toContain("&#60;b&#62;Айгуль&#60;/b&#62;");
+    expect(html).not.toContain("<b>Айгуль");
+  });
 });

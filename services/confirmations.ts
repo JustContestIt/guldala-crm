@@ -29,7 +29,7 @@ export async function confirmationOf(orderId: string) {
 export async function sendConfirmation(orderId: string, actor: Actor | null) {
   const c = await confirmationOf(orderId);
   if (!c.ok) return c;
-  const { subject, text } = c.letter;
+  const { subject, text, html } = c.letter;
   const to = c.card.client.email;
   if (!to) return { ok: false as const, error: "У клиента нет почты: добавьте её в карточке клиента" };
   const event = (type: "message_sent" | "notification", payload: Record<string, unknown>) =>
@@ -37,7 +37,7 @@ export async function sendConfirmation(orderId: string, actor: Actor | null) {
   // the letter goes even if the PDF couldn't be made: the text is all in it
   const pdf = await letterPdf(subject, text).catch((e) => void console.error(`[mail] ${orderId}: PDF не собран: ${e}`));
   try {
-    const { provider } = await sendMail({ to, subject, text, attachments: pdf ? [{ filename: c.filename, content: pdf }] : [] });
+    const { provider } = await sendMail({ to, subject, text, html, attachments: pdf ? [{ filename: c.filename, content: pdf }] : [] });
     await event("message_sent", { template: "mail", to, provider, pdf: !!pdf });
     return { ok: true as const, to };
   } catch (e) {
