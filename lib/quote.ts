@@ -1,6 +1,6 @@
 // What the calculator and the order form show while Tatiana types: same rules the server applies on save
 import { negotiable, orderProblems, prepayDiscountPct, prepaymentAmount, priceLines, shortages, stemsOf, storageDays, type Rule, type TulipType } from "./calc";
-import type { SeasonSettings } from "./settings";
+import { doublePrice, type SeasonSettings } from "./settings";
 
 export type ProductOpt = { id: string; name: string; tulipType: TulipType; packSize: number; freeStems: number };
 export type LineState = { key: string; packs: number }; // key: product id, or "classic" / "double" for «any color»
@@ -25,8 +25,9 @@ export function computeQuote(a: {
     return { productId: p?.id ?? null, tulipType, qtyPacks: l.packs, packSize: p?.packSize ?? a.settings.pack_size, name: p?.name ?? ANY[tulipType] };
   });
   const off = prepayDiscountPct(a.settings, a.pct, a.today, a.date);
-  const priced = priceLines(rows, a.rules, a.today, off);
-  const grid = priceLines(rows, a.rules, a.today);
+  const dbl = doublePrice(a.settings);
+  const priced = priceLines(rows, a.rules, a.today, { offPct: off, doublePrice: dbl });
+  const grid = priceLines(rows, a.rules, a.today, { doublePrice: dbl });
   const days = a.storage ? storageDays(a.today, a.date) : 0;
   const storageFee = days * a.settings.storage_fee_per_day;
   const total = priced.subtotal + storageFee;
@@ -46,6 +47,6 @@ export function computeQuote(a: {
       new Map(a.products.map((p) => [p.id, p.freeStems])),
     ),
     allColored: rows.length > 0 && withColor.length === rows.length,
-    negotiable: negotiable(a.settings, stemsOf(rows)), // «от 50 000 шт цена договорная»: the grid price is only a start
+    negotiable: negotiable(a.settings, stemsOf(rows)), // «от N шт цена договорная»: the grid price is only a start
   };
 }

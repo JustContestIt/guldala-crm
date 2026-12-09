@@ -13,7 +13,7 @@ import { toCsv } from "@/lib/csv";
 import { almatyDay, dmhm, dmyhm, prettyPhone, tenge } from "@/lib/format";
 import { num, obj, str } from "@/lib/json";
 import { computeQuote, type ProductOpt } from "@/lib/quote";
-import { negotiableFrom, prepayDiscountTerms } from "@/lib/settings";
+import { doublePrice, negotiableFrom, prepayDiscountTerms, whiteMax } from "@/lib/settings";
 import { STATUS_LABEL } from "@/lib/status";
 import { BOT_GREETING } from "@/lib/templates";
 import { currentSeason, productOpts, seasonRules, tulips, type Season } from "./catalog";
@@ -116,8 +116,9 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
     return {
       saleOpen: sc.season.saleOpen,
       colors: sc.stock.map((x) => ({ color: names.get(x.productId), stock: WORD[x.status as keyof typeof WORD] })),
-      // one price for classic and double, by the whole order's size (27.11.2026)
+      // the classic's price by the whole order's size (27.11.2026); a double has its own, fixed (09.12.2026)
       pricePerStemToday: sc.priceGrid.filter((g) => g.periodEnd === until).map((g) => ({ fromStems: g.minStems, price: g.pricePerStem })),
+      doublePricePerStem: sc.season.doublePrice || null,
       until,
       negotiableFromStems: sc.season.negotiableFrom || null,
     };
@@ -258,7 +259,7 @@ async function instructions(season: Season) {
     `- Предоплата — от ${s.prepayment_min_pct} до ${s.prepayment_max_pct} %, шаг ${s.prepayment_step} %.`,
     `- Без предоплаты бронь держится ${s.hold_days} дн. Цена фиксируется ${s.price_lock_on === "prepaid" ? "при предоплате" : "при подтверждении брони"}.`,
     `- Каждый заказ Татьяна проверяет и подтверждает сама; до подтверждения товар не отложен.`,
-    `- Цена за штуку одна для классических и махровых и одна при любой предоплате; зависит от размера всего заказа: чем больше штук, тем ниже (сетка — stock_and_prices).${negotiableFrom(s) ? ` От ${negotiableFrom(s)} шт цена договорная — это решает Татьяна (handoff).` : ""}${prepayDiscountTerms(s).pct ? ` За 100 % предоплату не позже чем за ${prepayDiscountTerms(s).days} дн. до вывоза — скидка ${prepayDiscountTerms(s).pct} %.` : ""} Это важнее базы знаний.`,
+    `- Цена за штуку одна при любой предоплате. ${doublePrice(s) ? `Махровые (пионовидные) стоят ${doublePrice(s)} ₸ за штуку при любом объёме. Цена классических` : "Цена классических и махровых одна и"} зависит от размера всего заказа, классические и махровые считаются вместе: чем больше штук, тем ниже (сетка — stock_and_prices).${whiteMax(s) ? ` Белых в одном заказе — не больше ${whiteMax(s)} шт.` : ""}${negotiableFrom(s) ? ` От ${negotiableFrom(s)} шт цена договорная — это решает Татьяна (handoff).` : ""}${prepayDiscountTerms(s).pct ? ` За 100 % предоплату не позже чем за ${prepayDiscountTerms(s).days} дн. до вывоза — скидка ${prepayDiscountTerms(s).pct} %.` : ""} Это важнее базы знаний.`,
     `- Пик — ${season.peakDate}. Выдача с ${season.pickupFrom} по ${season.pickupTo}, ${s.pickup_hours}${s.peak_hours_from ? `; с ${s.peak_hours_from} — ${s.pickup_hours_peak}` : ""}.`,
   ];
   return [await promptText("restrictions"), await promptText("knowledge"), facts.join("\n")].join("\n\n");

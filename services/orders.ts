@@ -15,13 +15,14 @@ import {
   priceLines,
   RESERVING,
   shortages,
+  stemPrice,
   stemsOf,
   storageDays,
   type Status,
   type TulipType,
 } from "@/lib/calc";
 import { almatyDay, dm, normalizeEmail, normalizePhone, num, prettyPhone, tenge } from "@/lib/format";
-import { hoursFor, negotiableFrom } from "@/lib/settings";
+import { doublePrice, hoursFor, negotiableFrom, whiteMax } from "@/lib/settings";
 import { canMove, PAYABLE, STATUS_LABEL } from "@/lib/status";
 import { paymentProvider, type PayResult } from "@/integrations/payments";
 import type { OrderView } from "@/lib/templates";
@@ -173,7 +174,7 @@ export async function totalsByPct({ order: o, items }: Pick<OrderCardData, "orde
       const day = priceDay(o, it.createdAt);
       const rule = findRule(rules, day, stems);
       if (!rule) return [];
-      subtotal += it.qtyStems * discounted(rule.pricePerStem, prepayDiscountPct(settings, pct, day, o.pickupDate));
+      subtotal += it.qtyStems * discounted(stemPrice(rule, it.tulipType as TulipType, doublePrice(settings)), prepayDiscountPct(settings, pct, day, o.pickupDate));
     }
     const total = subtotal - Math.min(o.discountAmount, subtotal) + o.storageFee;
     return [{ pct, total, prepayment: prepaymentAmount(total, pct) }];
@@ -192,7 +193,7 @@ async function reprice(tx: Db, o: Order, actor: Actor | null) {
     const day = priceDay(o, it.createdAt);
     const rule = findRule(rules, day, stems);
     if (!rule) continue; // no price today: keep the last one
-    const price = discounted(rule.pricePerStem, prepayDiscountPct(settings, o.prepaymentPct, day, o.pickupDate));
+    const price = discounted(stemPrice(rule, it.tulipType as TulipType, doublePrice(settings)), prepayDiscountPct(settings, o.prepaymentPct, day, o.pickupDate));
     if (price === it.unitPrice) continue;
     changed = true;
     await tx.update(orderItems).set({ unitPrice: price, priceRuleId: rule.id, lineTotal: it.qtyStems * price }).where(eq(orderItems.id, it.id));
@@ -267,7 +268,7 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
     const all = await tulips();
     const lines = input.lines.map((l) => {
       const p = all.find((x) => x.id === l.productId && x.isActive) ?? fail("Цвет не найден или выключен");
-      return { productId: p.id, tulipType: p.tulipType as TulipType, qtyPacks: l.qtyPacks, packSize: p.packSize, name: p.name };
+      return { productId: p.id, tulipType: p.tulipType as TulipType, qtyPacks: l.qtyPacks, packSize: p.packSize, name: p.name, color: p.color };
     });
     const problems = orderProblems({
       lines,
@@ -283,7 +284,13 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
     // a bigger order is priced by hand: only Tatiana takes it (Tatiana 27.11.2026)
     if (input.createdBy === "client" && negotiable(s, stemsOf(lines)))
       fail(`От ${num(negotiableFrom(s))} шт цена договорная — напишите нам в WhatsApp`);
-    const priced = priceLines(lines, await seasonRules(season.id), day, prepayDiscountPct(s, input.pct, day, input.pickupDate));
+    // white must not go to one buyer (Алиям 08.12.2026): the site and the bot stop at the limit, Tatiana may book more herself
+    if (input.createdBy === "client" && whiteMax(s) > 0 && stemsOf(lines.filter((l) => l.color === "white")) > whiteMax(s))
+      fail(`Из-за высокого спроса в одном заказе можно приобрести не больше ${num(whiteMax(s))} шт. белых сортов`);
+    const priced = priceLines(lines, await seasonRules(season.id), day, {
+      offPct: prepayDiscountPct(s, input.pct, day, input.pickupDate),
+      doublePrice: doublePrice(s),
+    });
     if (priced.missing) fail(`Нет цены на ${dm(day)} — проверьте сетку цен`);
     const storageFee = input.storage ? storageDays(day, input.pickupDate) * s.storage_fee_per_day : 0;
 
@@ -652,7 +659,7 @@ export const editItems = (orderId: string, edit: ItemsEdit, actor: Actor) =>
 
     const today = almatyDay(new Date());
     const off = prepayDiscountPct(season.settings, o.prepaymentPct, today, o.pickupDate);
-    const priced = priceLines(newLines, await seasonRules(o.seasonId, tx), today, off, stemsOf(after));
+    const priced = priceLines(newLines, await seasonRules(o.seasonId, tx), today, { offPct: off, orderStems: stemsOf(after), doublePrice: doublePrice(season.settings) });
     if (priced.missing) fail("Нет цены на сегодня для добавленных строк — проверьте сетку цен");
     for (const { item, qtyPacks } of changed) {
       if (qtyPacks === 0) await tx.delete(orderItems).where(eq(orderItems.id, item.id));

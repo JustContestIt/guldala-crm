@@ -48,6 +48,7 @@ export async function updateSeasonAction(_: FormState, fd: FormData): Promise<Fo
     price_lock_on: oneOf(fd, "price_lock_on", ["prepaid", "confirmed"], "confirmed"),
     client_notifications: oneOf(fd, "client_notifications", ["manual", "auto"], "manual"),
     stock_few_below_pct: int(fd, "stock_few_below_pct"),
+    white_max_stems: int(fd, "white_max_stems"),
     storage_fee_per_day: 0, // the fridge is gone (review 09.11.2026, С2): nobody can ask for it, a saved season charges nothing
   };
   return answer(await svc.updateSeason(id, seasonFields(fd), settings), "Сохранено");
@@ -72,7 +73,7 @@ export async function discountAction(_: FormState, fd: FormData): Promise<FormSt
   await requireOwner();
   const seasonId = uuid(fd, "seasonId");
   if (!seasonId) return { error: "Сезон не найден" };
-  return answer(await svc.setPriceTerms(seasonId, int(fd, "discountPct"), int(fd, "discountDays"), int(fd, "negotiableFrom")), "Сохранено");
+  return answer(await svc.setPriceTerms(seasonId, int(fd, "discountPct"), int(fd, "discountDays"), int(fd, "negotiableFrom"), int(fd, "doublePrice")), "Сохранено");
 }
 
 export async function packSizeAction(_: FormState, fd: FormData): Promise<FormState> {

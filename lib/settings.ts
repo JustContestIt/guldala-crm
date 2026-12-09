@@ -19,6 +19,8 @@ export type SeasonSettings = {
   full_prepay_discount_pct: number; // off the grid price for a 100 % prepayment… (review 12.11.2026, Ц2)
   full_prepay_min_days: number; // …made at least this many days before pickup
   negotiable_from_stems: number; // from this many flowers in an order the price is agreed by hand, 0 = never (Tatiana 27.11.2026)
+  double_price_per_stem: number; // a double (peony-like) tulip costs this at any order size, 0 = by the grid like a classic (Алиям 09.12.2026)
+  white_max_stems: number; // a client's order takes at most this many white flowers, 0 = no limit (Алиям 08.12.2026)
 };
 
 export const DEFAULT_SETTINGS: SeasonSettings = {
@@ -41,6 +43,8 @@ export const DEFAULT_SETTINGS: SeasonSettings = {
   full_prepay_discount_pct: 0, // off since 03.12.2026: «условие больше не действует» (Алиям, client sheet)
   full_prepay_min_days: 30,
   negotiable_from_stems: 50_000,
+  double_price_per_stem: 0,
+  white_max_stems: 0,
 };
 
 // The 100 % prepayment discount; a season saved before 12.11.2026 has no such keys, the defaults apply
@@ -51,6 +55,9 @@ export const prepayDiscountTerms = (s: SeasonSettings) => ({
 
 // A season saved before 27.11.2026 has no such key: the default applies
 export const negotiableFrom = (s: SeasonSettings) => s.negotiable_from_stems ?? DEFAULT_SETTINGS.negotiable_from_stems;
+// A season saved before 09.12.2026 has neither key: doubles by the grid, no limit on white
+export const doublePrice = (s: SeasonSettings) => s.double_price_per_stem ?? 0;
+export const whiteMax = (s: SeasonSettings) => s.white_max_stems ?? 0;
 
 // "08:00–18:00" → ["08:00", "18:00"]; null if it isn't a range
 export function parseHours(s: string): [string, string] | null {

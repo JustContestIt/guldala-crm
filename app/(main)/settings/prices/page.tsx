@@ -9,7 +9,7 @@ import { seasons } from "@/db/schema";
 import { requireOwner } from "@/lib/auth";
 import { cellName, toMatrix } from "@/lib/grid";
 import { currentSeason, seasonRules } from "@/services/catalog";
-import { negotiableFrom, prepayDiscountTerms } from "@/lib/settings";
+import { doublePrice, negotiableFrom, prepayDiscountTerms } from "@/lib/settings";
 import { discountAction, saveGridAction } from "../actions";
 
 export const metadata: Metadata = { title: "Сетка цен" };
@@ -45,7 +45,7 @@ export default async function PricesPage({ searchParams }: { searchParams: Promi
         </div>
       )}
       <section className="card space-y-3">
-        <h2>Скидка за 100 % предоплату и договорная цена</h2>
+        <h2>Скидка за 100 % предоплату, договорная цена и пионовидные</h2>
         <p className="text-sm text-muted">
           Цена из сетки одна для любой предоплаты. Только при 100 % и если до даты выдачи не меньше указанных дней, цена за штуку ниже на этот
           процент. 0 % — скидки нет.
@@ -64,14 +64,19 @@ export default async function PricesPage({ searchParams }: { searchParams: Promi
             <input name="negotiableFrom" inputMode="numeric" defaultValue={negotiableFrom(season.settings)} className="input" />
           </Field>
           <p className="text-sm text-muted">Такой заказ сайт и бот не принимают — клиент пишет вам. 0 — без ограничения.</p>
+          <Field label="Пионовидные (махровые), ₸ за штуку">
+            <input name="doublePrice" inputMode="numeric" defaultValue={doublePrice(season.settings)} className="input" />
+          </Field>
+          <p className="text-sm text-muted">Одна цена при любом объёме заказа. 0 — пионовидные стоят как классические, по сетке ниже.</p>
           <Submit>Сохранить</Submit>
         </ActionForm>
       </section>
       <section className="card space-y-3">
         <h2>Цена за штуку, ₸</h2>
         <p className="text-sm text-muted">
-          Период заказа × объём всего заказа. Цена одна для классических и махровых и для любой предоплаты. Заказ берёт цену самого большого
-          «от, шт», до которого дотянул. Пустая клетка — цены нет. Пустые объём и период внизу — для новых.
+          Период заказа × объём всего заказа: классические и пионовидные считаются вместе. По сетке идут классические; пионовидные — только
+          если их цена выше равна 0. Цена одна для любой предоплаты. Заказ берёт цену самого большого «от, шт», до которого дотянул. Пустая
+          клетка — цены нет. Пустые объём и период внизу — для новых.
         </p>
         <ActionForm action={saveGridAction} className="space-y-3">
           <input type="hidden" name="seasonId" value={season.id} />

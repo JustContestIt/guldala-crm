@@ -164,7 +164,17 @@ describe("priceLines", () => {
   });
 
   it("prices added lines by the band of the order they join", () => {
-    expect(priceLines([red(1)], RULES, "2026-12-20", 0, 5_010).lines[0]).toMatchObject({ unitPrice: 330, lineTotal: 9_900 });
+    expect(priceLines([red(1)], RULES, "2026-12-20", { orderStems: 5_010 }).lines[0]).toMatchObject({ unitPrice: 330, lineTotal: 9_900 });
+  });
+
+  it("a double costs the season's fixed price, a classic the band of classic + double together (Алиям 09.12.2026)", () => {
+    const r = priceLines([red(24), dbl(10)], RULES, "2026-12-20", { doublePrice: 450 }); // 720 + 300 = 1 020 stems → 350
+    expect(r.lines.map((l) => l.unitPrice)).toEqual([350, 450]);
+    expect(r.subtotal).toBe(720 * 350 + 300 * 450);
+    const off = priceLines([red(24), dbl(10)], RULES, "2026-12-20", { doublePrice: 450, offPct: 10 });
+    expect(off.lines.map((l) => l.unitPrice)).toEqual([315, 405]);
+    expect(off.saved).toBe(720 * 35 + 300 * 45);
+    expect(priceLines([dbl(5)], RULES, "2026-12-20", { doublePrice: 450 }).subtotal).toBe(150 * 450); // doubles alone
   });
 
   it("reports a day with no price", () => {
@@ -201,7 +211,7 @@ describe("the 100 % prepayment discount (review 12.11.2026, Ц2)", () => {
   });
 
   it("priceLines takes it off every stem and reports what it saved", () => {
-    const r = priceLines([{ productId: "red", tulipType: "classic", qtyPacks: 5, packSize: 30 }], RULES, "2026-12-20", 10);
+    const r = priceLines([{ productId: "red", tulipType: "classic", qtyPacks: 5, packSize: 30 }], RULES, "2026-12-20", { offPct: 10 });
     expect(r.lines[0]).toMatchObject({ unitPrice: 351, lineTotal: 52_650 });
     expect(r.saved).toBe(5_850);
   });

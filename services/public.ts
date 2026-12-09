@@ -6,7 +6,7 @@ import { clients, conversations, orders } from "@/db/schema";
 import { callbackUrl, paymentProvider } from "@/integrations/payments";
 import { availableStems, dueOnline, type TulipType } from "@/lib/calc";
 import { almatyDay, dm, hhmm, normalizePhone, tenge } from "@/lib/format";
-import { DEFAULT_SETTINGS, negotiableFrom, prepayDiscountTerms } from "@/lib/settings";
+import { DEFAULT_SETTINGS, doublePrice, negotiableFrom, prepayDiscountTerms, whiteMax } from "@/lib/settings";
 import { orderText } from "@/lib/templates";
 import { currentSeason, seasonRules, stockInput, tulips } from "./catalog";
 import { sendMessage, whatsappConversation } from "./messages";
@@ -39,22 +39,28 @@ export async function seasonCurrent() {
       minStems: s.min_order_stems,
       discount: { pct: off.pct, minDays: off.days }, // 100 % prepayment at least minDays before pickup: pct off (Ц2)
       negotiableFrom: negotiableFrom(s), // from this many flowers the price is agreed with Tatiana, 0 = never (27.11.2026)
+      doublePrice: doublePrice(s), // a double costs this at any order size; 0 = by priceGrid like a classic (09.12.2026)
       onlinePay: !!paymentProvider(), // «pay now» = a card on the order page, not a Kaspi invoice (spec §20)
     },
     asOf: new Date().toISOString(),
-    // one price for any prepayment and type, by the order's size (27.11.2026)
+    // the classic's price for any prepayment, by the size of the whole order (27.11.2026); doubles: season.doublePrice
     priceGrid: rules.map((r) => ({ periodEnd: r.dateTo, minStems: r.minStems, pricePerStem: r.pricePerStem })),
     stock: products
       .filter((p) => p.isActive)
       .map((p) => {
         const n = Math.max(0, free.get(p.id) ?? 0);
         const planned = input.plans.find((x) => x.productId === p.id)?.plannedStems ?? 0;
+        const packs = Math.floor(n / p.packSize);
+        // «не больше N белых в одном заказе»: the site's stepper stops at maxPacks, `limited` tells it why
+        // shortcut: the cap is per line, so two white lines (classic + double) would each get it; sum them here when a white double is on sale again (createOrder already counts both)
+        const cap = p.color === "white" && whiteMax(s) > 0 ? Math.floor(whiteMax(s) / p.packSize) : Infinity;
         return {
           productId: p.id,
           color: p.color ?? "",
           type: p.tulipType as TulipType,
           status: n === 0 ? "none" : n >= planned * fewBelow ? "many" : "few",
-          maxPacks: Math.floor(n / p.packSize),
+          maxPacks: Math.min(packs, cap),
+          limited: cap <= packs, // the order limit, not the stock, is what stops the client
         };
       }),
   };
@@ -80,7 +86,7 @@ export async function createSiteOrder(o: SiteOrder, channel: Channel = "site") {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(o.pickupDate) || !slot) return { ok: false as const, error: "Укажите дату и время выдачи" };
   // no BIN field in clients (spec §6): who the invoice is for travels in the comment
   const { legalType: t, orgName, bin } = o.client;
-  // the site asks an ИП for its name and ИИН/БИН too (client sheet 03.12.2026); the WhatsApp assistant sends neither
+  // an ИП gives no name or ИИН/БИН since 09.12.2026 («дополнительные данные запрашивать не нужно», Алиям); an older site build may still send them
   const ipName = orgName.replace(/^ИП\s+/i, ""); // the line says «ИП» itself
   const ip = `Счёт на ИП${ipName ? ` «${ipName}»` : ""}${bin ? `, ИИН/БИН ${bin}` : ""}`;
   const legal = t === "too" ? `Счёт на ТОО «${orgName}», БИН ${bin}` : t === "person" ? "Счёт на физ. лицо" : t === "ip" ? ip : "";

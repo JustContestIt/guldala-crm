@@ -33,6 +33,7 @@ function seasonProblem(f: SeasonFields, s: SeasonSettings) {
   const ints = [s.pack_size, s.min_order_stems, s.hold_days, s.prepayment_min_pct, s.prepayment_max_pct, s.prepayment_step, s.stock_few_below_pct];
   if (ints.some((n) => !Number.isInteger(n) || n < 1)) return "Числовые параметры — целые числа больше нуля";
   if (!Number.isInteger(s.storage_fee_per_day) || s.storage_fee_per_day < 0) return "Холодильник — целое число тенге в сутки, 0 — бесплатно";
+  if (!Number.isInteger(s.white_max_stems) || s.white_max_stems < 0) return "Лимит белых — целое число штук, 0 — без лимита";
   if (s.prepayment_min_pct > s.prepayment_max_pct || s.prepayment_max_pct > 100) return "Предоплата: от ≤ до ≤ 100";
   if ((s.prepayment_max_pct - s.prepayment_min_pct) % s.prepayment_step) return "Шаг предоплаты должен укладываться между «от» и «до»";
   if (!parseHours(s.pickup_hours) || !parseHours(s.pickup_hours_peak)) return "Часы выдачи в виде 08:00–18:00";
@@ -50,7 +51,7 @@ export async function createSeason(f: SeasonFields): Promise<Res & { id?: string
 
 // The pack size is set on the Склад (setPackSize), so the season form keeps the one it has
 // The pack lives on the Склад, the 100 % discount by the price grid: the season form keeps what it doesn't show
-export type SeasonForm = Omit<SeasonSettings, "pack_size" | "full_prepay_discount_pct" | "full_prepay_min_days" | "negotiable_from_stems">;
+export type SeasonForm = Omit<SeasonSettings, "pack_size" | "full_prepay_discount_pct" | "full_prepay_min_days" | "negotiable_from_stems" | "double_price_per_stem">;
 
 export async function updateSeason(id: string, f: SeasonFields, form: SeasonForm): Promise<Res> {
   const cur = await getSeason(id);
@@ -63,16 +64,17 @@ export async function updateSeason(id: string, f: SeasonFields, form: SeasonForm
 }
 
 // Above the price grid: «Скидка за 100 % предоплату» (review 12.11.2026, Ц2), 0 % turns it off; «Цена договорная от, шт»
-// (Tatiana 27.11.2026), 0 — never
-export async function setPriceTerms(seasonId: string, pct: number, days: number, negotiableFrom: number): Promise<Res> {
+// (Tatiana 27.11.2026), 0 — never; «Пионовидные, ₸ за штуку» (Алиям 09.12.2026), 0 — by the grid like classics
+export async function setPriceTerms(seasonId: string, pct: number, days: number, negotiableFrom: number, doublePrice: number): Promise<Res> {
   if (!Number.isInteger(pct) || pct < 0 || pct > 50) return no("Скидка — целое число от 0 до 50 %");
   if (!Number.isInteger(days) || days < 0 || days > 365) return no("Дней до выдачи — целое число от 0 до 365");
   if (!Number.isInteger(negotiableFrom) || negotiableFrom < 0) return no("Цена договорная от — целое число штук, 0 — никогда");
+  if (!Number.isInteger(doublePrice) || doublePrice < 0) return no("Цена пионовидных — целое число тенге, 0 — как у классических");
   const season = await getSeason(seasonId);
   if (!season) return no("Сезон не найден");
   await db
     .update(seasons)
-    .set({ settings: { ...season.settings, full_prepay_discount_pct: pct, full_prepay_min_days: days, negotiable_from_stems: negotiableFrom } })
+    .set({ settings: { ...season.settings, full_prepay_discount_pct: pct, full_prepay_min_days: days, negotiable_from_stems: negotiableFrom, double_price_per_stem: doublePrice } })
     .where(eq(seasons.id, seasonId));
   return ok;
 }
@@ -124,7 +126,8 @@ export async function saveGrid(seasonId: string, rows: GridRule[]): Promise<Res>
 }
 
 // The site's colors (site/content/colors.ts): the site and the bot show a product only in one of them
-export const COLORS = { red: "красный", white: "белый", pink: "розовый", yellow: "жёлтый", purple: "фиолетовый", orange: "оранжевый" } as const;
+// cream is its own line and lilac, violet and purple are one «пурпурный» (the client's list of 09.12.2026)
+export const COLORS = { red: "красный", white: "белый", cream: "сливочный", pink: "розовый", yellow: "жёлтый", purple: "пурпурный", orange: "оранжевый" } as const;
 export type Color = keyof typeof COLORS;
 
 export type ProductFields = { name: string; tulipType: TulipType; color: Color; varieties: string; isActive: boolean; sortOrder: number };

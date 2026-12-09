@@ -7,8 +7,8 @@ export type Status = "new" | "confirmed" | "prepaid" | "ready" | "issued" | "exp
 // Only these statuses hold flowers (spec §7)
 export const RESERVING: Status[] = ["confirmed", "prepaid", "ready"];
 
-// One row of the grid: from `minStems` flowers in the whole order, in a period of order days; classic and double cost
-// the same (Tatiana 27.11.2026: «убрать разделение цены на махровые и простые», price by the order's size)
+// One row of the grid: from `minStems` flowers in the whole order, in a period of order days (Tatiana 27.11.2026, price
+// by the order's size). It is the classic's price; a double takes it too unless the season has its own (stemPrice)
 export type Rule = {
   id: string;
   dateFrom: string; // YYYY-MM-DD, inclusive
@@ -23,6 +23,10 @@ export function findRule(rules: Rule[], day: string, stems: number): Rule | null
   const on = rules.filter((r) => r.dateFrom <= day && day <= r.dateTo).sort((a, b) => a.minStems - b.minStems);
   return on.filter((r) => r.minStems <= stems).at(-1) ?? on[0] ?? null;
 }
+
+// «Пионовидные 450 ₸ при любом объёме» (Алиям 09.12.2026): a double costs the season's fixed price, a classic the band
+// the whole order reaches, classic and double flowers counted together; 0 = no fixed price, doubles by the grid
+export const stemPrice = (rule: Rule, type: TulipType, doublePrice: number) => (type === "double" && doublePrice > 0 ? doublePrice : rule.pricePerStem);
 
 export const prepaymentAmount = (total: number, pct: number) => Math.ceil((total * pct) / 100);
 
@@ -89,27 +93,34 @@ export type Priced = { qtyStems: number; unitPrice: number; priceRuleId: string;
 export const stemsOf = (lines: { qtyPacks: number; packSize: number }[]) => lines.reduce((a, l) => a + l.qtyPacks * l.packSize, 0);
 
 // Prices every line by the band the whole order reaches on `day` (`orderStems`: the order after an edit, when only
-// the added lines are priced here), `offPct` off (prepayDiscountPct); `missing` = no price on that day; `saved` is
-// what the discount takes off
-export function priceLines<L extends Line>(lines: L[], rules: Rule[], day: string, offPct = 0, orderStems = stemsOf(lines)) {
+// the added lines are priced here), a double by `doublePrice` if the season has one, `offPct` off (prepayDiscountPct);
+// `missing` = no price on that day; `saved` is what the discount takes off
+export function priceLines<L extends Line>(
+  lines: L[],
+  rules: Rule[],
+  day: string,
+  { offPct = 0, orderStems = stemsOf(lines), doublePrice = 0 }: { offPct?: number; orderStems?: number; doublePrice?: number } = {},
+) {
   const rule = findRule(rules, day, orderStems);
   if (!rule) return { lines: [] as (L & Priced)[], subtotal: 0, missing: true, validUntil: null, saved: 0 };
-  const unitPrice = discounted(rule.pricePerStem, offPct);
+  let saved = 0;
   const priced = lines.map((l) => {
     const qtyStems = l.qtyPacks * l.packSize;
+    const full = stemPrice(rule, l.tulipType, doublePrice);
+    const unitPrice = discounted(full, offPct);
+    saved += qtyStems * (full - unitPrice);
     return { ...l, qtyStems, unitPrice, priceRuleId: rule.id, lineTotal: qtyStems * unitPrice };
   });
-  const stems = stemsOf(lines);
   return {
     lines: priced,
-    subtotal: stems * unitPrice,
+    subtotal: priced.reduce((a, l) => a + l.lineTotal, 0),
     missing: false,
     validUntil: rule.dateTo as string | null,
-    saved: stems * (rule.pricePerStem - unitPrice),
+    saved,
   };
 }
 
-// «От 50 000 шт цена договорная» (Tatiana 27.11.2026): the site and the bot don't take such an order, Tatiana does
+// «От N шт цена договорная» (Tatiana 27.11.2026; 30 000 since 09.12.2026): the site and the bot don't take such an order, Tatiana does
 export const negotiable = (s: SeasonSettings, stems: number) => {
   const from = negotiableFrom(s);
   return from > 0 && stems >= from;

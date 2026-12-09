@@ -155,6 +155,34 @@ describe.skipIf(!enabled)("public API", async () => {
     expect(c.stock.find((x) => x.productId === pink)).toMatchObject({ status: "many", maxPacks: 100 });
   });
 
+  it("a double at the season's own price, white up to the order limit for a client (Алиям 09.12.2026)", async () => {
+    await db
+      .update(s.seasons)
+      .set({ settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, double_price_per_stem: 450, white_max_stems: 300 } })
+      .where(eq(s.seasons.id, seasonId));
+    const ps = await db
+      .insert(s.products)
+      .values([
+        { name: "Белый классический", tulipType: "classic", color: "white" },
+        { name: "Розовый махровый", tulipType: "double", color: "pink" },
+      ])
+      .returning();
+    const [white, dbl] = ps.map((p) => p.id);
+    await db.insert(s.stockPlans).values(ps.map((p) => ({ seasonId, productId: p.id, plannedStems: 3000 })));
+
+    const c = (await pub.seasonCurrent())!;
+    expect(c.season.doublePrice).toBe(450);
+    expect(c.stock.find((x) => x.productId === white)).toMatchObject({ maxPacks: 10, limited: true }); // 300 шт of 3 000
+    expect(c.stock.find((x) => x.productId === pink)).toMatchObject({ maxPacks: 100, limited: false });
+
+    const over = await post(order([{ productId: white, packs: 11 }], "+77015550909"), "10.0.9.9"); // its own phone and address: the hourly limit
+    expect(over.status).toBe(400);
+    expect((await over.json()).error).toMatch(/не больше 300 шт\. белых сортов/);
+    // 300 white + 60 double = 360 stems: the classic by the grid (200 ₸), the double 450 ₸
+    const r = await (await post(order([{ productId: white, packs: 10 }, { productId: dbl, packs: 2 }], "+77015550909"), "10.0.9.9")).json();
+    expect(r.total).toBe(300 * 200 + 60 * 450);
+  });
+
   it("pays by card once an acquirer is on (spec §20): «pay now» books a hold, the link, the webhook → prepaid", async () => {
     const off = await (await post(order([{ productId: pink, packs: 4 }], "+77015550001", { payNow: true }), "10.0.0.9")).json();
     expect((await pub.orderByToken(off.token))!.invoice).toMatchObject({ provider: "kaspi" }); // no acquirer: Tatiana's Kaspi invoice

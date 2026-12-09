@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { BackLink, Field } from "@/components/ui";
 import { requireOwner } from "@/lib/auth";
-import { SEASON_STATUS } from "@/lib/settings";
+import { SEASON_STATUS, whiteMax } from "@/lib/settings";
 import { getSeason } from "@/services/catalog";
 import { seasonStatusAction, updateSeasonAction } from "../../actions";
 
@@ -81,6 +81,10 @@ export default async function SeasonPage({ params }: { params: Promise<{ id: str
               <option value="total">в сумме по заказу</option>
               <option value="per_color">на каждый цвет</option>
             </select>
+          </Field>
+          {/* white must not go to one buyer (Алиям 08.12.2026): the site and the bot stop at it, an operator's order may hold more */}
+          <Field label="Белые: не больше в одном заказе, шт (0 — без лимита)" className="col-span-2">
+            <input name="white_max_stems" inputMode="numeric" className="input" defaultValue={whiteMax(s)} />
           </Field>
           <Field label="Бронь без предоплаты, дней">
             <input name="hold_days" inputMode="numeric" className="input" defaultValue={s.hold_days} />
