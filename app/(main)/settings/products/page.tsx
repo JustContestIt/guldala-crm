@@ -33,6 +33,8 @@ const FILTER: Record<string, { label: string; st: Status[] }> = {
   prepaid: { label: "Оплачено", st: ["prepaid"] },
   ready: { label: "На выдачу", st: ["ready"] },
 };
+// «Фото сортов для сайта» is switched by the environment: off in production for now (Nikita 10.12.2026), VARIETY_PHOTOS=1 turns it on
+const photosOn = () => process.env.VARIETY_PHOTOS === "1";
 const chip = (on: boolean) => `shrink-0 rounded-full border px-3 py-1.5 text-sm ${on ? "border-accent bg-accent text-white" : "border-line bg-white"}`;
 
 // One form for a product and its stock (Nikita 09.11.2026): the packs typed here are the season total; a change of an existing total needs a reason
@@ -65,7 +67,8 @@ function ProductForm({ p, s, season, next }: { p?: Product; s: Stock; season: Se
       <Field label="Сорта внутри" className="col-span-2">
         <input name="varieties" className="input" defaultValue={p?.varieties ?? ""} placeholder="Cadenza, Monte Carlo" />
         <span className="mt-1 block text-xs font-normal text-muted">
-          Через запятую. Новое название сразу появится на сайте в этом цвете, его можно заказать. После сохранения ниже добавьте его фото.
+          Через запятую. Новое название сразу появится на сайте в этом цвете, его можно заказать.{" "}
+          {photosOn() ? "После сохранения ниже добавьте его фото." : "Фото и описание к нему добавляет разработчик."}
         </span>
       </Field>
       {open && (
@@ -181,7 +184,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
           .orderBy(desc(stockAdjustments.createdAt))
       : [];
   const shown = held.filter((h) => FILTER[filter].st.includes(h.status));
-  const photos = tab === "products" ? await listPhotos() : {};
+  const photos = tab === "products" && photosOn() ? await listPhotos() : {};
 
   return (
     <div className="space-y-4">
@@ -295,7 +298,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                     </div>
                   )}
                   <ProductForm p={p} s={s} season={season} next={next} />
-                  <VarietyPhotos p={p} photos={photos} />
+                  {photosOn() && <VarietyPhotos p={p} photos={photos} />}
                   <ActionForm action={deleteProductAction}>
                     <input type="hidden" name="id" value={p.id} />
                     <Submit className="w-full text-up" confirm={`Удалить «${p.name}» насовсем? Вернуть его будет нельзя.`}>

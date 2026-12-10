@@ -60,6 +60,7 @@ services:
       PUBLIC_URL: https://crm.${DOMAIN}
       SITE_URL: https://${DOMAIN}
       CRM_PUBLIC_SECRET: ${CRM_PUBLIC_SECRET:?set CRM_PUBLIC_SECRET in deploy/.env}
+      VARIETY_PHOTOS: ${VARIETY_PHOTOS:-} # 1 = «Фото сортов для сайта» on the «Склад»; empty = hidden
     volumes:
       - uploads:/data/uploads # the varieties' photos from the «Склад»; not in the database backup
     depends_on:
