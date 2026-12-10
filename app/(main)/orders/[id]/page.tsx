@@ -21,7 +21,7 @@ import { Sheet } from "@/components/Sheet";
 import { Stepper } from "@/components/Stepper";
 import { BackLink, Field, StatusBadge } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
-import { left } from "@/lib/board";
+import { left, payReady } from "@/lib/board";
 import { discountAmount } from "@/lib/calc";
 import { describeEvent } from "@/lib/events";
 import { LETTER_STATUSES } from "@/lib/letters";
@@ -86,6 +86,8 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <span className="flex flex-wrap justify-end gap-1">
             {/* a Kaspi invoice is out and not paid yet (review 09.11.2026, К29) */}
             {invoice && <span className="inline-flex rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-semibold text-warn">Ожидается оплата</span>}
+            {/* the client told the bot they are ready to pay (10.12.2026) */}
+            {payReady(o) && !invoice && <span className="inline-flex rounded-full bg-mint px-2.5 py-0.5 text-xs font-semibold text-accent-dark">Клиент готов оплатить: выставьте счёт</span>}
             <StatusBadge status={o.status} />
           </span>
         </div>
@@ -229,11 +231,20 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               </Submit>
             </ActionForm>
           ) : (
-            <ActionForm action={paymentAction} className="grid grid-cols-2 gap-2">
-              {/* Kaspi isn't wired in yet (stage G): the invoice is sent by hand from the Kaspi app */}
-              <p className="col-span-2 text-sm text-muted">
-                Выставьте счёт Kaspi на {tenge(m.prepaymentDue)} на номер {prettyPhone(client.phone)} в приложении Kaspi. Деньги пришли — отметьте:
+            <>
+            {/* the invoice is the manager's (10.12.2026): issued by hand in the Kaspi app, the tap here tells the client it is out */}
+            <ActionForm action={paymentAction} className="space-y-2">
+              <p className="text-sm text-muted">
+                Выставьте счёт Kaspi на {tenge(m.prepaymentDue)} на номер {prettyPhone(client.phone)} в приложении Kaspi и отметьте здесь: клиенту уйдёт сообщение, что счёт выставлен.
               </p>
+              <input type="hidden" name="id" value={o.id} />
+              <input type="hidden" name="amount" value={m.prepaymentDue} />
+              <input type="hidden" name="method" value="kaspi_invoice" />
+              <input type="hidden" name="pending" value="on" />
+              <Submit className="btn-primary w-full">Счёт Kaspi на {tenge(m.prepaymentDue)} выставлен</Submit>
+            </ActionForm>
+            <ActionForm action={paymentAction} className="grid grid-cols-2 gap-2">
+              <p className="col-span-2 text-sm text-muted">Деньги уже пришли — отметьте:</p>
               <input type="hidden" name="id" value={o.id} />
               <input type="hidden" name="amount" value={m.prepaymentDue} />
               <Submit name="method" value="kaspi_invoice" confirm={`Предоплата ${tenge(m.prepaymentDue)} по Kaspi получена?`}>
@@ -243,6 +254,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 {tenge(m.prepaymentDue)} · наличные
               </Submit>
             </ActionForm>
+            </>
           ))}
 
         {issuable && (

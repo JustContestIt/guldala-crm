@@ -224,6 +224,26 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     expect(client).toMatchObject({ name: "Айгуль", company: "Цветы на Абая" });
   });
 
+  it("«готов оплатить» → ready_to_pay: the order is marked for the manager, the bot stays in the chat and knows where the money stands", async () => {
+    await say("4 пачки розовых", script([{ name: "update_client", args: { name: "Айгуль", company: null } }], [{ name: "create_order", args: order() }], "Спасибо!").model);
+    const [o] = await db.select().from(s.orders);
+    const m = script([{ name: "ready_to_pay", args: { orderNumber: o.number.toLowerCase(), prepaymentPct: 60 } }], "Менеджер выставит счёт Kaspi на ваш номер.");
+    await say("готов внести 60%", m.model);
+    expect(m.asked[0].input[0]).toMatchObject({
+      content: expect.stringMatching(/T-2027-0001 — Новый, 24\s000\s₸, предоплата 40 % — 9\s600\s₸ не внесена, бронь ещё не подтверждена менеджером, вывоз 2027-03-06/),
+    });
+    expect(m.outputs(1)[0].done).toMatch(/готов внести предоплату 14\s400\s₸, подтвердит бронь и выставит счёт Kaspi/);
+    const [after] = await db.select().from(s.orders);
+    expect(after.prepaymentPct).toBe(60);
+    expect(after.payReadyAt).not.toBeNull();
+    expect((await conversation()).assistantMutedAt).toBeNull(); // not a handoff: the bot keeps answering
+    expect(sent.at(-1)).toBe("Менеджер выставит счёт Kaspi на ваш номер.");
+
+    const wrong = script([{ name: "ready_to_pay", args: { orderNumber: "T-2027-0999", prepaymentPct: null } }], "Уточню номер.");
+    await say("счёт по заказу 999", wrong.model);
+    expect(wrong.outputs(1)[0].error).toMatch(/нет заказа с таким номером/);
+  });
+
   it("«не знаю, что выбрать» → order_link: the catalog link with this client's contacts", async () => {
     vi.stubEnv("SITE_URL", "https://guldala.kz");
     const m = script([{ name: "order_link", args: {} }], "Вот каталог с фото: ...");

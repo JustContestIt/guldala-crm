@@ -36,6 +36,7 @@ describe("orderText", () => {
     expect(t).toContain("Подтверждение заказа T-2027-0042 от Guldala Tulpan, расчёт на 21.10.2026:");
     expect(t).toMatch(/Итого 42\s000\s₸\.\n/);
     expect(t).toMatch(/Бронь до 24\.10\.2026 18:00\. Чтобы её закрепить, внесите предоплату 40 % — 16\s800\s₸/);
+    expect(t).toContain("Готовы внести предоплату? Напишите сюда, и менеджер выставит счёт Kaspi."); // the invoice is the manager's (10.12.2026)
     expect(t).toContain("Выдача 06.03.2027 14:30, самовывоз");
     expect(t).not.toContain("Холодильник");
   });
@@ -52,7 +53,7 @@ describe("orderText", () => {
 
   it("booking of an unconfirmed order without date promises nothing", () => {
     const t = orderText("booking", { ...o, holdUntil: null, pickupDate: null, discount: 2_000 });
-    expect(t).toContain("Проверю наличие и подтвержу бронь");
+    expect(t).toContain("Проверим наличие и подтвердим бронь. Готовы внести предоплату? Напишите сюда, и менеджер выставит счёт Kaspi на номер +77770000001.");
     expect(t).toContain("Дату выдачи согласуем");
     expect(t).toMatch(/Скидка 2\s000/);
   });
@@ -63,6 +64,13 @@ describe("orderText", () => {
     expect(t).toMatch(/Принята предоплата 40 % — 16\s800\s₸\. Остаток оплаты при выдаче — 25\s200\s₸\./);
     expect(t).not.toContain("Kaspi");
     expect(orderText("booking", { ...o, holdUntil: null, prepaymentDue: 0, paid: 42_000, balance: 0 })).toContain("Заказ оплачен полностью.");
+  });
+
+  it("the booking reminder asks for the prepayment, or for the invoice already out", () => {
+    expect(orderText("payment_reminder", o)).toMatch(/бронь держится до 24\.10\.2026 18:00\. Предоплата 16\s800\s₸ по счёту Kaspi\. Готовы внести предоплату\?/);
+    const t = orderText("payment_reminder", { ...o, invoice: 16_800 });
+    expect(t).toMatch(/Счёт Kaspi на 16\s800\s₸ выставлен на номер \+77770000001: оплатите его в приложении Kaspi\./);
+    expect(t).not.toContain("Готовы внести");
   });
 
   it("pickup reminder says when nothing is left to pay", () => {

@@ -181,6 +181,8 @@ export const orders = pgTable(
     commentClient: text().notNull().default(""),
     commentInternal: text().notNull().default(""),
     confirmedAt: timestamp({ withTimezone: true }),
+    // the client told the bot they are ready to pay the prepayment: «выставьте счёт» on the board until an invoice or a payment is recorded (10.12.2026)
+    payReadyAt: timestamp({ withTimezone: true }),
     issuedAt: timestamp({ withTimezone: true }),
     cancelledAt: timestamp({ withTimezone: true }),
     cancelReason: text(),

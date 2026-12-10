@@ -38,6 +38,7 @@ export function describeEvent(e: Ev): string {
       if (p.template === "mail") return `Письмо-подтверждение на ${p.to}${p.provider === "fake" ? " (тестовый режим)" : ""}`;
       return `Отправлено в WhatsApp: ${TEMPLATE[p.template] ?? p.template}${p.provider === "fake" ? " (тестовый режим)" : ""}`;
     case "note":
+      if (p.payReady) return "Клиент готов внести предоплату: выставьте счёт";
       return p.noShow ? `Не приехал за заказом ${dm(p.noShow)}` : "Заметка";
     case "notification":
       if (p.alert) return p.alert;

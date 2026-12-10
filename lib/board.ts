@@ -1,8 +1,11 @@
-// Orders board of spec §5.4 and the «что ждём» line shared by the board and the list
+// Orders board of spec §5.4: the «что ждём» line of a card; the money in and left is its own line (paidLine, 10.12.2026)
 import { prepaymentAmount, type Status } from "./calc";
 import { dm, dmhm, hhmm, tenge } from "./format";
 
 export type WaitRow = { status: Status; total: number; paid: number; prepaymentPct: number; holdUntil: Date | null; pickupDate: string | null; pickupTime: string | null };
+
+// «Клиент готов оплатить: выставьте счёт» (10.12.2026): the client said so to the bot and no invoice or payment has answered it yet
+export const payReady = (r: { status: Status; payReadyAt: Date | null }) => !!r.payReadyAt && (r.status === "new" || r.status === "confirmed");
 
 export const balanceOf = (r: WaitRow) => Math.max(0, r.total - r.paid);
 export const dueOf = (r: WaitRow) => Math.max(0, prepaymentAmount(r.total, r.prepaymentPct) - r.paid);
@@ -17,15 +20,18 @@ export function waiting(r: WaitRow) {
       return `предоплата ${tenge(dueOf(r))} до ${r.holdUntil ? dmhm(r.holdUntil) : "—"}`;
     case "prepaid":
     case "ready":
-      return [balanceOf(r) > 0 && `доплата ${tenge(balanceOf(r))}`, pickup ? `выдача ${pickup}` : "дата выдачи не задана"].filter(Boolean).join(", ");
+      return pickup ? `выдача ${pickup}` : "дата выдачи не задана";
     case "issued":
-      return balanceOf(r) > 0 ? `остаток ${tenge(balanceOf(r))}` : "выдан";
+      return "выдан";
     case "expired":
       return "возобновить или забыть";
     case "cancelled":
       return "";
   }
 }
+
+// How much the client has paid and how much is left, on every card with money in it (10.12.2026)
+export const paidLine = (r: WaitRow) => (r.paid <= 0 ? "" : balanceOf(r) > 0 ? `оплачено ${tenge(r.paid)} · осталось ${tenge(balanceOf(r))}` : "оплачен полностью");
 
 // "2 дн 5 ч" / "40 мин" until the hold runs out
 export function left(until: Date) {

@@ -6,7 +6,7 @@ import { ActionForm, Submit } from "@/components/ActionForm";
 import { DragBoard } from "@/components/DragBoard";
 import { db } from "@/db";
 import { seasons } from "@/db/schema";
-import { balanceOf, BOARD, dueOf, groupBoard, left, waiting } from "@/lib/board";
+import { balanceOf, BOARD, dueOf, groupBoard, left, paidLine, payReady, waiting } from "@/lib/board";
 import { prettyPhone, tenge } from "@/lib/format";
 import { DROP_LABEL, invoicePaidQ, STATUS_HINT, STATUS_LABEL } from "@/lib/status";
 import { currentSeason } from "@/services/catalog";
@@ -44,6 +44,17 @@ function NextStep({ r, invoice, ready }: { r: OrderListRow; invoice?: { id: stri
         <input type="hidden" name="paymentId" value={invoice.id} />
         <Submit className={`btn-primary ${small}`} confirm={`${r.number}: ${invoicePaidQ(invoice.method, tenge(invoice.amount))}`}>
           Счёт оплачен
+        </Submit>
+      </ActionForm>
+    ) : payReady(r) ? (
+      // the client is waiting for the invoice (10.12.2026): it is issued in the Kaspi app, the tap tells the client and the board
+      <ActionForm toast action={paymentAction} className="">
+        <input type="hidden" name="id" value={r.id} />
+        <input type="hidden" name="amount" value={dueOf(r)} />
+        <input type="hidden" name="method" value="kaspi_invoice" />
+        <input type="hidden" name="pending" value="on" />
+        <Submit className={`btn-primary ${small}`} confirm={`${r.number}: счёт Kaspi на ${tenge(dueOf(r))} выставлен? Клиенту уйдёт сообщение.`}>
+          Счёт выставлен
         </Submit>
       </ActionForm>
     ) : (
@@ -172,8 +183,10 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       </div>
                       <p className="truncate font-semibold">{who(r)}</p>
                       <p className="font-semibold tabular-nums">{tenge(r.total)}</p>
+                      {paidLine(r) && <p className="tabular-nums">{paidLine(r)}</p>}
                       {waiting(r) && <p className="text-muted">{waiting(r)}</p>}
                       {invoiceOf.has(r.id) && <p className="font-semibold text-warn">Ожидается оплата · {tenge(invoiceOf.get(r.id)!.amount)}</p>}
+                      {payReady(r) && !invoiceOf.has(r.id) && <p className="font-semibold text-accent-dark">Клиент готов оплатить: выставьте счёт</p>}
                       {r.status === "confirmed" && r.holdUntil && <p className="font-semibold text-up">бронь: {left(r.holdUntil)}</p>}
                     </Link>
                     <NextStep r={r} invoice={invoiceOf.get(r.id)} ready={ready} />

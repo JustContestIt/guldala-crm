@@ -222,14 +222,14 @@ function mutate<T extends object>(orderId: string, fn: (tx: Db, o: Order, season
       const [{ status }] = await tx.select({ status: orders.status }).from(orders).where(eq(orders.id, orderId));
       return { r, from: o.status, to: status };
     });
-    await mailOnStatus(orderId, from, to);
+    await notify(orderId, from, to);
     return r;
   });
 }
 
-// К23: the confirmation letter once the order becomes «Бронь» or «Предоплачен», after the commit.
-// Imported on use: the letter module reads the order back through this one.
-const mailOnStatus = async (orderId: string, from: Status | null, to: Status) => (await import("./confirmations")).mailOnStatus(orderId, from, to);
+// К23: the confirmation letter (and, for a step on an existing order, the WhatsApp message) once the order becomes
+// «Бронь» or «Предоплачен», after the commit. Imported on use: that module reads the order back through this one.
+const notify = async (orderId: string, from: Status | null, to: Status) => (await import("./confirmations")).notifyOnStatus(orderId, from, to);
 
 const holdFrom = (now: Date, s: Season) => new Date(now.getTime() + s.settings.hold_days * 24 * HOUR);
 const lockOnConfirm = (s: Season, now: Date) => (s.settings.price_lock_on === "confirmed" ? now : null);
@@ -388,7 +388,7 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
       const n = await syncPrepaid(tx, o, actor);
       return { id: o.id, number, status: n.status, shortages: short };
     });
-    await mailOnStatus(created.id, null, created.status);
+    await notify(created.id, null, created.status);
     return created;
   });
 }
@@ -448,9 +448,11 @@ export const markReady = (orderId: string, actor: Actor) =>
 
 export type PaymentInput = { amount: number; method: PayMethod; paid: boolean; invoiceRef: string; note: string };
 
-// Spec §5.3 «Отметить оплату»: a paid payment, or a Kaspi invoice issued and awaited (pending)
-export const recordPayment = (orderId: string, p: PaymentInput, actor: Actor) =>
-  mutate(orderId, async (tx, o) => {
+// Spec §5.3 «Отметить оплату»: a paid payment, or a Kaspi invoice issued and awaited (pending).
+// «Счёт выставлен» for a booking's prepayment is told to the client in WhatsApp right away (10.12.2026); a payment that
+// moves the order to «Предоплачен» is told by the status hook
+export async function recordPayment(orderId: string, p: PaymentInput, actor: Actor) {
+  const r = await mutate(orderId, async (tx, o) => {
     if (!PAYABLE.includes(o.status)) fail(`Заказ в статусе «${STATUS_LABEL[o.status]}» — оплату не принять`);
     if (!Number.isInteger(p.amount) || p.amount <= 0) fail("Сумма — целое число тенге больше нуля");
     o = await reprice(tx, o, actor);
@@ -472,7 +474,27 @@ export const recordPayment = (orderId: string, p: PaymentInput, actor: Actor) =>
       })
       .returning();
     await log(tx, o.id, actor, "payment", { payload: { paymentId: pay.id, amount: pay.amount, method: pay.method, status: pay.status, invoiceRef: pay.invoiceRef } });
+    await tx.update(orders).set({ payReadyAt: null }).where(eq(orders.id, o.id)); // «клиент готов оплатить» is answered
     if (p.paid) await syncPrepaid(tx, o, actor);
+    return { invoiced: !p.paid && p.method === "kaspi_invoice" && o.status === "confirmed" };
+  });
+  if (r.ok && r.invoiced) await (await import("./confirmations")).tellLater(orderId);
+  return r;
+}
+
+// The client told the bot they are ready to pay the prepayment (10.12.2026): a mark for the manager on the board.
+// `invoice` — a Kaspi invoice is already out, nothing to mark
+export const markPayReady = (orderId: string) =>
+  mutate(orderId, async (tx, o) => {
+    if (o.status !== "new" && o.status !== "confirmed") fail("По этому заказу предоплата уже не ждётся");
+    o = await reprice(tx, o, null);
+    const pays = await paysOf(tx, o.id);
+    const invoice = pays.filter((p) => p.status === "pending").reduce((a, p) => a + p.amount, 0);
+    if (!invoice) {
+      await tx.update(orders).set({ payReadyAt: new Date() }).where(eq(orders.id, o.id));
+      await log(tx, o.id, null, "note", { actorType: "client", payload: { payReady: true } });
+    }
+    return { status: o.status, due: money(o.total, o.prepaymentPct, pays).prepaymentDue, invoice };
   });
 
 export async function orderOfPayment(paymentId: string) {
@@ -773,7 +795,7 @@ export function orderView({ order: o, client, items, payments: pays, season, mon
   };
 }
 
-const paidSql = sql<number>`coalesce((select sum(case when p.kind = 'refund' then -p.amount else p.amount end) from payments p where p.order_id = ${orders.id} and p.status = 'paid'), 0)::int`;
+export const paidSql = sql<number>`coalesce((select sum(case when p.kind = 'refund' then -p.amount else p.amount end) from payments p where p.order_id = ${orders.id} and p.status = 'paid'), 0)::int`;
 export const packsSql = sql<number>`coalesce((select sum(i.qty_packs) from order_items i where i.order_id = ${orders.id}), 0)::int`;
 
 // Spec §5.4: by default active orders, nearest deadline first (hold, then pickup)
@@ -789,6 +811,7 @@ export async function orderList(f: { seasonId: string; statuses: Status[]; q: st
       total: orders.total,
       prepaymentPct: orders.prepaymentPct,
       holdUntil: orders.holdUntil,
+      payReadyAt: orders.payReadyAt,
       pickupDate: orders.pickupDate,
       pickupTime: orders.pickupTime,
       pickupMethod: orders.pickupMethod,

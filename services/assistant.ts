@@ -12,12 +12,14 @@ import { DEFAULT_EFFORT, DEFAULT_MODEL, EFFORTS, respond, type Effort, type Mode
 import { toCsv } from "@/lib/csv";
 import { almatyDay, dmhm, dmyhm, prettyPhone, tenge } from "@/lib/format";
 import { num, obj, str } from "@/lib/json";
+import { balanceOf, dueOf } from "@/lib/board";
 import { computeQuote, type ProductOpt } from "@/lib/quote";
 import { doublePrice, negotiableFrom, prepayDiscountTerms, whiteMax } from "@/lib/settings";
 import { STATUS_LABEL } from "@/lib/status";
 import { BOT_GREETING } from "@/lib/templates";
 import { currentSeason, productOpts, seasonRules, tulips, type Season } from "./catalog";
 import { sendDraft, type Inbound } from "./messages";
+import { markPayReady, paidSql, setPrepaymentPct } from "./orders";
 import { createPrefill, createSiteOrder, seasonCurrent } from "./public";
 import { readState, saveState } from "./settings";
 
@@ -75,9 +77,18 @@ const TOOLS: Tool[] = [
   },
   { name: "order_link", description: "Ссылка на каталог с фото, где клиент соберёт заказ сам; его контакты подставятся.", parameters: object({}) },
   {
+    name: "ready_to_pay",
+    description:
+      "Клиент готов внести предоплату по уже оформленному заказу из контекста: отметить заказ для менеджера, он выставит счёт Kaspi на номер клиента. Бот после этого отвечает дальше.",
+    parameters: object({
+      orderNumber: { type: "string", description: "номер заказа из контекста, например T-2027-0012" },
+      prepaymentPct: nullable("integer", "% предоплаты, если клиент назвал другой: от 40 до 100, шаг 10; null — как в заказе"),
+    }),
+  },
+  {
     name: "handoff",
     description:
-      "Передать чат Татьяне: скидки, доставка, сроки, просьба позвать человека, жалоба, вопрос по оформленному заказу или возврату, факт о хозяйстве, которого нет в базе знаний. Не для помощи с выбором и не для вопросов о цветах, ценах и заказе. После вызова бот в этом чате молчит.",
+      "Передать чат Татьяне: скидки, доставка, сроки, просьба позвать человека, жалоба, изменение или отмена оформленного заказа, возврат, факт о хозяйстве, которого нет в базе знаний. Не для помощи с выбором, не для вопросов о цветах, ценах и заказе и не для предоплаты (ready_to_pay). После вызова бот в этом чате молчит.",
     parameters: object({ reason: { type: "string", description: "о чём клиент спрашивает — коротко, для Татьяны" } }),
   },
 ];
@@ -205,6 +216,25 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
     return r.ok ? { url: r.url } : { error: r.error };
   },
 
+  // The invoice is the manager's (10.12.2026): the bot only marks the order «клиент готов оплатить» on the board
+  async ready_to_pay(a, c) {
+    const [o] = await db
+      .select({ id: orders.id, pct: orders.prepaymentPct })
+      .from(orders)
+      .where(and(eq(orders.clientId, c.clientId), eq(orders.number, str(a.orderNumber, 20).trim().toUpperCase())));
+    if (!o) return { error: "У клиента нет заказа с таким номером — номер возьми из контекста" };
+    if (a.prepaymentPct != null && num(a.prepaymentPct) !== o.pct) {
+      const r = await setPrepaymentPct(o.id, num(a.prepaymentPct), null);
+      if (!r.ok) return { error: `${r.error}. Процент не изменён — назови клиенту причину или передай вопрос Татьяне (handoff)` };
+    }
+    const r = await markPayReady(o.id);
+    if (!r.ok) return { error: r.error };
+    if (r.invoice) return { done: `Счёт Kaspi на ${tenge(r.invoice)} уже выставлен на номер клиента. Скажи, что его нужно оплатить в приложении Kaspi.` };
+    return {
+      done: `Менеджер увидит, что клиент готов внести предоплату ${tenge(r.due)}, ${r.status === "new" ? "подтвердит бронь и выставит" : "и выставит"} счёт Kaspi на номер клиента. Скажи это клиенту одной-двумя фразами: счёт придёт в приложение Kaspi, после оплаты придёт подтверждение.`,
+    };
+  },
+
   async handoff(a, c) {
     const reason = str(a.reason, 300) || "без причины";
     await db.update(conversations).set({ assistantMutedAt: new Date() }).where(eq(conversations.id, c.conversationId));
@@ -265,11 +295,29 @@ async function instructions(season: Season) {
   return [await promptText("restrictions"), await promptText("knowledge"), facts.join("\n")].join("\n\n");
 }
 
+// Where the order's money stands, for the talk about the prepayment (10.12.2026)
+function payState(o: Parameters<typeof dueOf>[0] & { invoice: number }) {
+  const hold = o.holdUntil ? `, бронь до ${dmhm(o.holdUntil)}` : "";
+  if (o.status === "new") return `предоплата ${o.prepaymentPct} % — ${tenge(dueOf(o))} не внесена, бронь ещё не подтверждена менеджером`;
+  if (o.status !== "confirmed") return balanceOf(o) > 0 ? `оплачено ${tenge(o.paid)}, остаток при получении ${tenge(balanceOf(o))}` : "оплачен полностью";
+  return o.invoice ? `счёт Kaspi на ${tenge(o.invoice)} выставлен, ждём оплату${hold}` : `предоплата ${o.prepaymentPct} % — ${tenge(dueOf(o))} не внесена${hold}`;
+}
+
 // What changes from chat to chat goes first in the input, after the cached instructions
 async function context(c: Ctx) {
   const [cl] = await db.select({ name: clients.name, company: clients.company }).from(clients).where(eq(clients.id, c.clientId));
   const list = await db
-    .select({ number: orders.number, status: orders.status, total: orders.total, pickupDate: orders.pickupDate })
+    .select({
+      number: orders.number,
+      status: orders.status,
+      total: orders.total,
+      pickupDate: orders.pickupDate,
+      pickupTime: orders.pickupTime,
+      prepaymentPct: orders.prepaymentPct,
+      holdUntil: orders.holdUntil,
+      paid: paidSql,
+      invoice: sql<number>`coalesce((select sum(p.amount) from payments p where p.order_id = ${orders.id} and p.status = 'pending'), 0)::int`,
+    })
     .from(orders)
     .where(and(eq(orders.clientId, c.clientId), eq(orders.seasonId, c.season.id), notInArray(orders.status, ["expired", "cancelled"])))
     .orderBy(desc(orders.createdAt))
@@ -277,7 +325,7 @@ async function context(c: Ctx) {
   return [
     `Сегодня ${almatyDay(new Date())}.`,
     `Клиент: ${cl.name ? `имя — ${cl.name}` : "имя неизвестно"}, ${cl.company ? `магазин — ${cl.company}` : "магазин неизвестен"}. Телефон известен из чата.`,
-    `Заказы клиента в этом сезоне: ${list.length ? list.map((o) => `${o.number} — ${STATUS_LABEL[o.status]}, ${tenge(o.total)}${o.pickupDate ? `, вывоз ${o.pickupDate}` : ""}`).join("; ") : "нет"}.`,
+    `Заказы клиента в этом сезоне: ${list.length ? list.map((o) => `${o.number} — ${STATUS_LABEL[o.status]}, ${tenge(o.total)}, ${payState(o)}${o.pickupDate ? `, вывоз ${o.pickupDate}` : ""}`).join("; ") : "нет"}.`,
     c.mode === "draft" ? "Режим черновиков: ответ сначала проверит Татьяна, create_order недоступен — после «да» дай ссылку order_link или скажи, что Татьяна оформит заказ." : "",
     c.greet ? `Это первый ответ в чате: перед твоим текстом CRM сама поставит приветствие «${BOT_GREETING}». Не здоровайся и не представляйся. Клиент только поздоровался и ни о чём не спросил — верни пустой текст.` : "",
   ]

@@ -116,7 +116,8 @@ export async function paymentAction(_: FormState, fd: FormData): Promise<FormSta
     { amount: int(fd, "amount"), method: oneOf(fd, "method", METHODS, "kaspi_invoice"), paid, invoiceRef: str(fd, "invoiceRef", 100), note: str(fd, "note", 300) },
     actor,
   );
-  return reply(r, paid ? `Оплата записана${r.ok ? movedIf(before, await o.orderStatus(id)) : ""}` : "Счёт записан, ожидается оплата");
+  if (!paid) return reply(r, r.ok && r.invoiced ? "Счёт записан: ждём оплату, клиенту ушло сообщение в WhatsApp" : "Счёт записан, ожидается оплата");
+  return reply(r, `Оплата записана${r.ok ? movedIf(before, await o.orderStatus(id)) : ""}`);
 }
 
 export async function invoiceAction(_: FormState, fd: FormData): Promise<FormState> {

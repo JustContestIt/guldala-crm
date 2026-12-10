@@ -10,7 +10,7 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
   const s = await import("@/db/schema");
   const pub = await import("./public");
   const o = await import("./orders");
-  const { sendConfirmation } = await import("./confirmations");
+  const { sendConfirmation, sendReminders } = await import("./confirmations");
 
   let actor: { id: string; role: "owner" };
   let pink: string;
@@ -35,6 +35,9 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
   const mails = async (orderId: string) =>
     (await db.select().from(s.orderEvents).where(eq(s.orderEvents.orderId, orderId)).orderBy(s.orderEvents.createdAt)).filter((e) => e.payload.template === "mail");
   const statusOf = async (id: string) => (await db.select().from(s.orders).where(eq(s.orders.id, id)))[0].status;
+  // what the CRM itself wrote to the client's WhatsApp, oldest first
+  const told = async () =>
+    (await db.select().from(s.messages).where(eq(s.messages.author, "system")).orderBy(s.messages.createdAt)).map((m) => [m.templateKey, m.text] as const);
 
   beforeEach(async () => {
     vi.stubEnv("SMTP_HOST", ""); // test mode whatever the local .env says
@@ -94,6 +97,56 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
       { pct: 80, total: 24_000, prepayment: 19_200 },
       { pct: 100, total: 24_000, prepayment: 24_000 }, // no 100 % discount by default since 03.12.2026
     ]);
+  });
+
+  it("the manager's invoice (10.12.2026): WhatsApp after the request, the confirmed booking, the invoice issued and the money in", async () => {
+    const row = await placed(await site(false));
+    expect((await told()).map(([k, t]) => [k, /Заказ .* принят\.[^]*Готовы внести предоплату\?/.test(t)])).toEqual([["booking", true]]);
+
+    expect((await o.confirmOrder(row.id, actor)).ok).toBe(true);
+    expect((await told())[1][1]).toMatch(/Бронь до [^]*внесите предоплату 40 % — 9\s600\s₸[^]*Готовы внести предоплату\?/);
+
+    // the client said «готов» to the bot: a mark for the manager, gone once the invoice is recorded
+    expect(await o.markPayReady(row.id)).toMatchObject({ ok: true, status: "confirmed", due: 9_600, invoice: 0 });
+    const marked = (await db.select().from(s.orders).where(eq(s.orders.id, row.id)))[0];
+    expect(marked.payReadyAt).not.toBeNull();
+    expect((await o.orderList({ seasonId: marked.seasonId, statuses: [], q: "" }))[0].payReadyAt).not.toBeNull();
+
+    const invoice = await o.recordPayment(row.id, { amount: 9_600, method: "kaspi_invoice", paid: false, invoiceRef: "", note: "" }, actor);
+    expect(invoice).toMatchObject({ ok: true, invoiced: true });
+    expect((await told())[2][1]).toMatch(/Счёт Kaspi на 9\s600\s₸ \(предоплата 40 %\) выставлен на номер/);
+    expect((await db.select().from(s.orders).where(eq(s.orders.id, row.id)))[0].payReadyAt).toBeNull();
+    expect(await o.markPayReady(row.id)).toMatchObject({ ok: true, invoice: 9_600 }); // an invoice is already out: nothing to mark
+    expect((await db.select().from(s.orders).where(eq(s.orders.id, row.id)))[0].payReadyAt).toBeNull();
+
+    const [pay] = await db.select().from(s.payments).where(eq(s.payments.orderId, row.id));
+    expect((await o.markInvoicePaid(pay.id, actor)).ok).toBe(true);
+    expect(await statusOf(row.id)).toBe("prepaid");
+    const all = await told();
+    expect(all).toHaveLength(4);
+    expect(all[3][1]).toMatch(/Принята предоплата 40 % — 9\s600\s₸\. Остаток оплаты при выдаче — 14\s400\s₸\./);
+    expect((await o.markPayReady(row.id)).ok).toBe(false); // nothing is awaited any more
+  });
+
+  it("reminds once in the last day of a booking, in the daytime only", async () => {
+    const soon = await placed(await site(false));
+    const far = await placed(await site(false, "", "+77012222222"));
+    for (const r of [soon, far]) expect((await o.confirmOrder(r.id, actor)).ok).toBe(true);
+    const noon = new Date();
+    noon.setUTCHours(7, 0, 0, 0); // 12:00 in Almaty
+    const night = new Date(noon.getTime() + 17 * 3_600_000); // 05:00 the next day
+    await db.update(s.orders).set({ holdUntil: new Date(noon.getTime() + 40 * 3_600_000) }).where(eq(s.orders.id, soon.id)); // ends the day after at 04:00
+    await db.update(s.orders).set({ holdUntil: new Date(noon.getTime() + 72 * 3_600_000) }).where(eq(s.orders.id, far.id));
+    const reminders = async () => (await told()).filter(([k]) => k === "payment_reminder");
+
+    expect(await sendReminders(noon)).toBe(0); // more than a day left
+    expect(await sendReminders(night)).toBe(0); // the last day began, but it is night
+    const morning = new Date(noon.getTime() + 21 * 3_600_000); // 09:00 the next day
+    expect(await sendReminders(morning)).toBe(1);
+    expect(await sendReminders(new Date(morning.getTime() + 600_000))).toBe(0); // told already
+    const sent = await reminders();
+    expect(sent).toHaveLength(1);
+    expect(sent[0][1]).toMatch(new RegExp(`^Напоминаем по заказу ${soon.number}: бронь держится до [^]*Предоплата 9\\s600\\s₸`));
   });
 
   it("no e-mail: nothing goes, and «Отправить ещё раз» says why", async () => {

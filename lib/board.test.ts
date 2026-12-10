@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Status } from "./calc";
-import { groupBoard } from "./board";
+import { groupBoard, paidLine, payReady, type WaitRow } from "./board";
 
 describe("groupBoard", () => {
   const rows = (["confirmed", "new", "expired", "confirmed", "issued", "cancelled", "prepaid"] as Status[]).map((status, i) => ({ status, i }));
@@ -18,5 +18,21 @@ describe("groupBoard", () => {
       ["cancelled", [5]],
     ]);
     expect(cols.flatMap((c) => c.rows)).toHaveLength(rows.length);
+  });
+});
+
+describe("the money and the «готов оплатить» mark of a card (10.12.2026)", () => {
+  const row: WaitRow = { status: "prepaid", total: 24_000, paid: 9_600, prepaymentPct: 40, holdUntil: null, pickupDate: null, pickupTime: null };
+
+  it("says how much is in and how much is left, only once money came", () => {
+    expect(paidLine(row)).toMatch(/^оплачено 9\s600\s₸ · осталось 14\s400\s₸$/);
+    expect(paidLine({ ...row, paid: 24_000 })).toBe("оплачен полностью");
+    expect(paidLine({ ...row, status: "confirmed", paid: 0 })).toBe("");
+  });
+
+  it("keeps the mark only while the prepayment is awaited", () => {
+    const at = new Date();
+    expect([payReady({ status: "new", payReadyAt: at }), payReady({ status: "confirmed", payReadyAt: at })]).toEqual([true, true]);
+    expect([payReady({ status: "prepaid", payReadyAt: at }), payReady({ status: "confirmed", payReadyAt: null })]).toEqual([false, false]);
   });
 });
