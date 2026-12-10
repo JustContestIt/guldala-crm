@@ -24,8 +24,8 @@ export type SeasonSettings = {
 };
 
 export const DEFAULT_SETTINGS: SeasonSettings = {
-  pack_size: 30,
-  min_order_stems: 150, // the smallest band of the grid, «от 150 шт» (Tatiana 27.11.2026)
+  pack_size: 20, // was 30: stems broke on the road (the client's management, 10.12.2026)
+  min_order_stems: 140, // 7 packs of 20, the smallest band of the grid (was «от 150 шт», Tatiana 27.11.2026; Nikita 10.12.2026)
   min_order_scope: "total",
   hold_days: 3,
   prepayment_min_pct: 40,

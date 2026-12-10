@@ -60,6 +60,8 @@ services:
       PUBLIC_URL: https://crm.${DOMAIN}
       SITE_URL: https://${DOMAIN}
       CRM_PUBLIC_SECRET: ${CRM_PUBLIC_SECRET:?set CRM_PUBLIC_SECRET in deploy/.env}
+    volumes:
+      - uploads:/data/uploads # the varieties' photos from the «Склад»; not in the database backup
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -114,5 +116,6 @@ services:
 
 volumes:
   pgdata:
+  uploads:
   caddy_data:
   caddy_config:

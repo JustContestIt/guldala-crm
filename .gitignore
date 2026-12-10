@@ -44,3 +44,6 @@ next-env.d.ts
 
 # production backups (deploy/backup.sh)
 /deploy/backups/
+
+# photos uploaded on the «Склад» in development (services/photos.ts)
+/uploads/

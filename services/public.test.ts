@@ -102,7 +102,7 @@ describe.skipIf(!enabled)("public API", async () => {
     const [o] = await db.select().from(s.orders);
     expect(o).toMatchObject({ commentClient: "Счёт на физ. лицо", storageRequested: true, storageFee: fee });
     expect(await pub.orderByToken(r.token)).toMatchObject({ storageFee: fee, total: 24_000 + fee, storageDays: fee / 1000 });
-    expect((await pub.seasonCurrent())!.season).toMatchObject({ packSize: 30, minStems: 120 });
+    expect((await pub.seasonCurrent())!.season).toMatchObject({ packSize: DEFAULT_SETTINGS.pack_size, minStems: 120 });
   });
 
   it("refuses with a human text below the minimum and over stock, the client never gets a `new` order", async () => {
@@ -153,6 +153,11 @@ describe.skipIf(!enabled)("public API", async () => {
     ]);
     expect(c.stock.find((x) => x.productId === red)).toMatchObject({ color: "red", type: "classic", status: "few", maxPacks: 1 }); // 30 < 30 % of 150
     expect(c.stock.find((x) => x.productId === pink)).toMatchObject({ status: "many", maxPacks: 100 });
+    // «Сорта внутри» of the Склад go to the site as names (Nikita 10.12.2026)
+    await db.update(s.products).set({ varieties: "Strong Love,  Royal Virgin , " }).where(eq(s.products.id, red));
+    const stock = (await pub.seasonCurrent())!.stock;
+    expect(stock.find((x) => x.productId === red)!.varieties).toEqual(["Strong Love", "Royal Virgin"]);
+    expect(stock.find((x) => x.productId === pink)!.varieties).toEqual([]);
   });
 
   it("a double at the season's own price, white up to the order limit for a client (Алиям 09.12.2026)", async () => {

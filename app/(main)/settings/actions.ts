@@ -9,6 +9,7 @@ import { CHANNEL_STATE } from "@/integrations/messaging";
 import { EFFORTS } from "@/integrations/openai";
 import { MODES, PROMPT_PARTS, saveAssistantSettings, savePrompt } from "@/services/assistant";
 import { connectChannel } from "@/services/messages";
+import { addPhoto, deletePhoto } from "@/services/photos";
 import * as svc from "@/services/settings";
 
 const done = (ok: string): FormState => (refresh(), { ok });
@@ -105,6 +106,19 @@ export async function saveProductAction(_: FormState, fd: FormData): Promise<For
   const seasonId = uuid(fd, "seasonId");
   if (!seasonId || str(fd, "packs") === "") return done("Сохранено");
   return answer(await svc.setStockTotal(seasonId, r.id, int(fd, "packs"), str(fd, "reason", 300), user.id), "Сохранено");
+}
+
+// «Склад»: a variety's photo for the site, one per call (components/PhotoUpload.tsx shrinks it in the browser first)
+export async function uploadPhotoAction(_: FormState, fd: FormData): Promise<FormState> {
+  await requireOwner();
+  const f = fd.get("photo");
+  if (!(f instanceof File)) return { error: "Выберите фото" };
+  return answer(await addPhoto(str(fd, "variety", 60), new Uint8Array(await f.arrayBuffer())), "Фото добавлено");
+}
+
+export async function deletePhotoAction(_: FormState, fd: FormData): Promise<FormState> {
+  await requireOwner();
+  return answer(await deletePhoto(str(fd, "slug", 60), str(fd, "file", 40)), "Фото удалено");
 }
 
 // «Настройки → WhatsApp»: subscribe Wazzup's webhooks to this CRM and read the channel state

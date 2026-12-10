@@ -1,7 +1,9 @@
 import { desc, eq } from "drizzle-orm";
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import { ActionForm, Submit } from "@/components/ActionForm";
+import { PhotoUpload } from "@/components/PhotoUpload";
 import { Field, StatusBadge } from "@/components/ui";
 import { db } from "@/db";
 import { products, stockAdjustments, users } from "@/db/schema";
@@ -9,17 +11,19 @@ import { requireOwner } from "@/lib/auth";
 import type { Status } from "@/lib/calc";
 import { dm, dmhm } from "@/lib/format";
 import { SEASON_STATUS } from "@/lib/settings";
+import { slugOf, varietyNames } from "@/lib/slug";
 import { currentSeason, holds, stockTable, tulips, type Product, type Season } from "@/services/catalog";
 import { expireHolds } from "@/services/orders";
+import { listPhotos, MAX_PHOTOS } from "@/services/photos";
 import { COLORS } from "@/services/settings";
-import { deleteProductAction, packSizeAction, saveProductAction } from "../actions";
+import { deletePhotoAction, deleteProductAction, packSizeAction, saveProductAction, uploadPhotoAction } from "../actions";
 
 export const metadata: Metadata = { title: "Склад" };
 
 type Stock = { planned: number | null; adjusted: number; reserved: number; issued: number; available: number };
 type Hold = Awaited<ReturnType<typeof holds>>[number];
 const NONE: Stock = { planned: null, adjusted: 0, reserved: 0, issued: 0, available: 0 };
-const packs = (stems: number, p?: Product) => Math.floor(stems / (p?.packSize ?? 30));
+const packs = (stems: number, p?: Product) => Math.floor(stems / (p?.packSize ?? 20));
 const total = (s: Stock) => (s.planned ?? 0) + s.adjusted;
 const stemsOf = (hs: Hold[], st: Status[]) => hs.filter((h) => st.includes(h.status)).reduce((a, h) => a + h.qtyStems, 0);
 // the «Брони» tab's filter (review 09.11.2026, К6а)
@@ -60,6 +64,9 @@ function ProductForm({ p, s, season, next }: { p?: Product; s: Stock; season: Se
       </Field>
       <Field label="Сорта внутри" className="col-span-2">
         <input name="varieties" className="input" defaultValue={p?.varieties ?? ""} placeholder="Cadenza, Monte Carlo" />
+        <span className="mt-1 block text-xs font-normal text-muted">
+          Через запятую. Новое название сразу появится на сайте в этом цвете, его можно заказать. После сохранения ниже добавьте его фото.
+        </span>
       </Field>
       {open && (
         <>
@@ -90,6 +97,45 @@ function ProductForm({ p, s, season, next }: { p?: Product; s: Stock; season: Se
         <Submit>{p ? "Сохранить" : "Добавить товар"}</Submit>
       </div>
     </ActionForm>
+  );
+}
+
+// Each variety's photos for the site (Nikita 10.12.2026): the names are the saved «Сорта внутри», the files — services/photos.ts
+function VarietyPhotos({ p, photos }: { p: Product; photos: Record<string, string[]> }) {
+  // one row per slug: «Polar Bear, polar bear» is one variety and one folder
+  const names = varietyNames(p.varieties).filter((n, i, all) => slugOf(n) && all.findIndex((m) => slugOf(m) === slugOf(n)) === i);
+  if (!names.length) return null;
+  return (
+    <section className="space-y-3 border-t border-line pt-3">
+      <p className="text-sm font-semibold">Фото сортов для сайта</p>
+      <p className="text-xs text-muted">
+        Первое фото стоит на карточке сорта. Пока своих фото нет, сайт показывает фото из каталога, а у нового сорта — цветной кружок. Загруженные фото
+        заменяют фото из каталога и появляются на сайте в течение минуты.
+      </p>
+      {names.map((name) => {
+        const slug = slugOf(name);
+        const files = photos[slug] ?? [];
+        return (
+          <div key={slug} className="space-y-1">
+            <p className="text-sm">{name}</p>
+            <div className="flex flex-wrap items-start gap-2">
+              {files.map((f) => (
+                <ActionForm key={f} action={deletePhotoAction} className="w-20 space-y-1" toast>
+                  <input type="hidden" name="slug" value={slug} />
+                  <input type="hidden" name="file" value={f} />
+                  {/* as uploaded: 1600 px at most, no need for the image optimizer here */}
+                  <Image src={`/media/${slug}/${f}`} alt={`${name}, фото`} width={80} height={80} unoptimized className="size-20 rounded-xl object-cover" />
+                  <Submit className="min-h-8 w-full px-1 text-xs text-up" confirm={`Удалить это фото сорта «${name}»?`}>
+                    Удалить
+                  </Submit>
+                </ActionForm>
+              ))}
+              {files.length < MAX_PHOTOS && <PhotoUpload action={uploadPhotoAction} variety={name} left={MAX_PHOTOS - files.length} />}
+            </div>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 
@@ -135,6 +181,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
           .orderBy(desc(stockAdjustments.createdAt))
       : [];
   const shown = held.filter((h) => FILTER[filter].st.includes(h.status));
+  const photos = tab === "products" ? await listPhotos() : {};
 
   return (
     <div className="space-y-4">
@@ -248,6 +295,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                     </div>
                   )}
                   <ProductForm p={p} s={s} season={season} next={next} />
+                  <VarietyPhotos p={p} photos={photos} />
                   <ActionForm action={deleteProductAction}>
                     <input type="hidden" name="id" value={p.id} />
                     <Submit className="w-full text-up" confirm={`Удалить «${p.name}» насовсем? Вернуть его будет нельзя.`}>
