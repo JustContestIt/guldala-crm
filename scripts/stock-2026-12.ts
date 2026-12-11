@@ -98,7 +98,8 @@ async function main() {
     const packSize = p?.packSize ?? season.settings.pack_size;
     const packs = Math.floor(w.stems / packSize);
     const was = p ? await totalOf(p.id) : 0;
-    if (!DRY) must(await setStockTotal(season.id, p!.id, packs, REASON, owner.id), name);
+    // setStockTotal takes stems since 12.12.2026
+    if (!DRY) must(await setStockTotal(season.id, p!.id, packs * packSize, REASON, owner.id), name);
     report.push({ id: p?.id, row: [name + (p ? "" : " (новый)"), String(w.stems), String(was), String(packs * packSize), varieties] });
   }
   const before = availableStems(await stockInput(season.id));
@@ -107,7 +108,7 @@ async function main() {
     // what orders already hold or took stays on the line, so its free stock ends at 0, not below
     const held = Math.ceil(Math.max(0, was - (before.get(p.id) ?? 0)) / p.packSize);
     if (!DRY) {
-      must(await setStockTotal(season.id, p.id, held, `${REASON}: сортов в списке нет`, owner.id), p.name);
+      must(await setStockTotal(season.id, p.id, held * p.packSize, `${REASON}: сортов в списке нет`, owner.id), p.name);
       must(await saveProduct(p.id, { name: p.name, tulipType: p.tulipType as TulipType, color: p.color as Color, varieties: "", isActive: false, sortOrder: p.sortOrder }), p.name);
     }
     report.push({ id: p.id, row: [p.name, "0", String(was), String(held * p.packSize), `сортов в списке нет: снят с продажи${held ? `, в заказах ${held * p.packSize} шт` : ""}`] });
