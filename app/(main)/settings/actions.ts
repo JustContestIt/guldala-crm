@@ -104,8 +104,8 @@ export async function saveProductAction(_: FormState, fd: FormData): Promise<For
   if (!r.ok) return { error: r.error };
   // the product's stock in the same form: a new one gets its plan, an existing one an adjustment by the difference
   const seasonId = uuid(fd, "seasonId");
-  if (!seasonId || str(fd, "packs") === "") return done("Сохранено");
-  return answer(await svc.setStockTotal(seasonId, r.id, int(fd, "packs"), str(fd, "reason", 300), user.id), "Сохранено");
+  if (!seasonId || str(fd, "stems") === "") return done("Сохранено");
+  return answer(await svc.setStockTotal(seasonId, r.id, int(fd, "stems"), str(fd, "reason", 300), user.id), "Сохранено");
 }
 
 // «Склад»: a variety's photo for the site, one per call (components/PhotoUpload.tsx shrinks it in the browser first)

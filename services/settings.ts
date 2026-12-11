@@ -135,14 +135,8 @@ export type ProductFields = { name: string; tulipType: TulipType; color: Color; 
 export async function saveProduct(id: string | null, f: ProductFields): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   if (!f.name) return no("Название товара");
   if (!Number.isInteger(f.sortOrder)) return no("Порядок — целое число");
-  // the site and the bot find a product by color × type: a second one on sale with the same pair would never show
-  if (f.isActive) {
-    const [twin] = await db
-      .select({ name: products.name })
-      .from(products)
-      .where(and(eq(products.isActive, true), eq(products.color, f.color), eq(products.tulipType, f.tulipType), id ? ne(products.id, id) : undefined));
-    if (twin) return no(`«${twin.name}» уже продаётся в этом цвете и типе — впишите сорт в него`);
-  }
+  // a color × type may have several products on sale, a variety each with its own stock (Nikita 12.12.2026): the site
+  // finds a variety's product by its «Сорта внутри» (site/content/varieties.ts lineOf), the bot by the product's name
   const values = { ...f, varieties: f.varieties || null };
   if (id) {
     await db.update(products).set(values).where(eq(products.id, id));
@@ -176,39 +170,35 @@ export async function deleteProduct(id: string): Promise<Res> {
   return ok;
 }
 
-// The plan is typed while the season is being planned or for a color without a plan; later changes are adjustments
-export async function setPlans(seasonId: string, packs: Map<string, number>): Promise<Res> {
+// The plan, in stems: typed while the season is being planned or for a product without a plan; later changes are adjustments
+export async function setPlans(seasonId: string, stems: Map<string, number>): Promise<Res> {
   const season = await getSeason(seasonId);
   if (!season) return no("Сезон не найден");
-  if ([...packs.values()].some((n) => !Number.isInteger(n) || n < 0)) return no("План — целое число пачек");
-  const ids = [...packs.keys()];
-  const ps = await db.select().from(products).where(inArray(products.id, ids));
-  const existing = await db.select().from(stockPlans).where(and(eq(stockPlans.seasonId, seasonId), inArray(stockPlans.productId, ids)));
-  const stems = (id: string) => packs.get(id)! * ps.find((p) => p.id === id)!.packSize;
-  if (season.status !== "planning" && existing.some((e) => stems(e.productId) !== e.plannedStems))
+  if ([...stems.values()].some((n) => !Number.isInteger(n) || n < 0)) return no("План — целое число штук");
+  const existing = await db.select().from(stockPlans).where(and(eq(stockPlans.seasonId, seasonId), inArray(stockPlans.productId, [...stems.keys()])));
+  if (season.status !== "planning" && existing.some((e) => stems.get(e.productId) !== e.plannedStems))
     return no("Сезон открыт: план меняется только корректировкой с причиной");
-  for (const p of ps) {
-    const plannedStems = stems(p.id);
+  for (const [productId, plannedStems] of stems)
     await db
       .insert(stockPlans)
-      .values({ seasonId, productId: p.id, plannedStems })
+      .values({ seasonId, productId, plannedStems })
       .onConflictDoUpdate({ target: [stockPlans.seasonId, stockPlans.productId], set: { plannedStems } });
-  }
   return ok;
 }
 
-// «Всего пачек» on the «Товары» page: no plan yet → the plan; otherwise the difference to plan + adjustments is one adjustment with its reason
-export async function setStockTotal(seasonId: string, productId: string, packs: number, reason: string, userId: string): Promise<Res> {
-  if (!Number.isInteger(packs) || packs < 0) return no("Количество — целое число пачек");
+// «Всего штук» on the Склад, in flowers, not packs (Nikita 12.12.2026): no plan yet → the plan; otherwise the difference
+// to plan + adjustments is one adjustment with its reason
+export async function setStockTotal(seasonId: string, productId: string, stems: number, reason: string, userId: string): Promise<Res> {
+  if (!Number.isInteger(stems) || stems < 0) return no("Количество — целое число штук");
   const [p] = await db.select().from(products).where(eq(products.id, productId));
   if (!p) return no("Товар не найден");
   const [plan] = await db.select().from(stockPlans).where(and(eq(stockPlans.seasonId, seasonId), eq(stockPlans.productId, productId)));
-  if (!plan) return setPlans(seasonId, new Map([[productId, packs]]));
+  if (!plan) return setPlans(seasonId, new Map([[productId, stems]]));
   const [{ adjusted }] = await db
     .select({ adjusted: sql<number>`coalesce(sum(${stockAdjustments.deltaStems}), 0)::int` })
     .from(stockAdjustments)
     .where(and(eq(stockAdjustments.seasonId, seasonId), eq(stockAdjustments.productId, productId)));
-  const delta = packs * p.packSize - (plan.plannedStems + adjusted);
+  const delta = stems - (plan.plannedStems + adjusted);
   return delta ? addAdjustment(seasonId, productId, delta, reason, userId) : ok;
 }
 

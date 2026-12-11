@@ -39,13 +39,18 @@ const object = (properties: Record<string, unknown>) => ({ type: "object", prope
 const nullable = (type: string, description: string) => ({ type: [type, "null"], description });
 const ITEMS = {
   type: "array",
-  description: "Состав: color — точное название цвета из stock_and_prices, packs — пачек",
+  description: "Состав: color — точное название товара из stock_and_prices (цвет или отдельный сорт), packs — пачек",
   items: object({ color: { type: "string" }, packs: { type: "integer" } }),
 };
 const PCT = { type: "integer", description: "% предоплаты: от 40 до 100, шаг 10" };
 
 const TOOLS: Tool[] = [
-  { name: "stock_and_prices", description: "Наличие по цветам словами (много / мало / нет) и цена за штуку на сегодня при предоплате 40, 60, 80 и 100 %.", parameters: object({}) },
+  {
+    name: "stock_and_prices",
+    description:
+      "Наличие по товарам словами (много / мало / нет): товар — цвет или отдельный сорт, varieties — его сорта. Цена за штуку на сегодня при предоплате 40, 60, 80 и 100 %.",
+    parameters: object({}),
+  },
   {
     name: "calculate",
     description: "Точный расчёт заказа по сетке цен CRM: строки, итог, предоплата и problems (минимум, наличие, дата, % предоплаты). Сводку клиенту строй только по нему.",
@@ -126,7 +131,8 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
     const until = sc.priceGrid.map((g) => g.periodEnd).filter((e) => e >= today).sort()[0] ?? null; // today's period
     return {
       saleOpen: sc.season.saleOpen,
-      colors: sc.stock.map((x) => ({ color: names.get(x.productId), stock: WORD[x.status as keyof typeof WORD] })),
+      // a variety may be its own product (12.12.2026): its names let the bot find the one a client asks for
+      colors: sc.stock.map((x) => ({ color: names.get(x.productId), ...(x.varieties.length ? { varieties: x.varieties } : {}), stock: WORD[x.status as keyof typeof WORD] })),
       // the classic's price by the whole order's size (27.11.2026); a double has its own, fixed (09.12.2026)
       pricePerStemToday: sc.priceGrid.filter((g) => g.periodEnd === until).map((g) => ({ fromStems: g.minStems, price: g.pricePerStem })),
       doublePricePerStem: sc.season.doublePrice || null,

@@ -11,7 +11,7 @@ describe.skipIf(!enabled)("products", async () => {
   const { saveProduct, setPlans, setStockTotal } = await import("./settings");
   const { available } = await import("./catalog");
 
-  it("adds a product with its stock in one go and refuses a second one on sale in the same color and type", async () => {
+  it("adds a product with its stock in one go; a color and type may have several on sale, a variety each (12.12.2026)", async () => {
     await db.execute(sql`truncate users, seasons, products, stock_plans, stock_adjustments, orders, order_items cascade`);
     const [season] = await db
       .insert(s.seasons)
@@ -22,29 +22,28 @@ describe.skipIf(!enabled)("products", async () => {
     const r = await saveProduct(null, f);
     if (!r.ok) throw new Error(r.error);
     // an open season still takes a plan for a product that has none
-    expect(await setPlans(season.id, new Map([[r.id, 10]]))).toEqual({ ok: true });
-    expect((await available(season.id)).get(r.id)).toBe(10 * DEFAULT_SETTINGS.pack_size);
+    expect(await setPlans(season.id, new Map([[r.id, 537]]))).toEqual({ ok: true }); // stems, any number
+    expect((await available(season.id)).get(r.id)).toBe(537);
 
-    expect(await saveProduct(null, { ...f, name: "Ещё жёлтый" })).toMatchObject({ ok: false });
-    expect(await saveProduct(r.id, { ...f, varieties: "Cadenza, Monte Carlo" })).toEqual({ ok: true, id: r.id }); // itself is no twin
-    expect(await saveProduct(null, { ...f, name: "Старый жёлтый", isActive: false })).toMatchObject({ ok: true }); // off sale may share
+    expect(await saveProduct(null, { ...f, name: "Жёлтый махровый Monte Carlo", varieties: "Monte Carlo" })).toMatchObject({ ok: true });
+    expect(await saveProduct(r.id, { ...f, varieties: "Cadenza, Yellow Pomponette" })).toEqual({ ok: true, id: r.id });
     expect(await saveProduct(null, { ...f, tulipType: "classic", name: "Жёлтый классический" })).toMatchObject({ ok: true });
   });
 
-  it("sets a product's season total in packs: the plan first, then one adjustment by the difference with a reason", async () => {
+  it("sets a product's season total in stems: the plan first, then one adjustment by the difference with a reason", async () => {
     const [season] = await db.select().from(s.seasons);
     const [p] = await db.select().from(s.products).where(sql`${s.products.name} = 'Жёлтый классический'`);
     const [user] = await db.insert(s.users).values({ name: "Татьяна", role: "owner", login: "t-stock", passwordHash: "x" }).returning();
     const free = async () => (await available(season.id)).get(p.id);
 
-    expect(await setStockTotal(season.id, p.id, 20, "", user.id)).toEqual({ ok: true }); // no plan yet: no reason needed
-    expect(await free()).toBe(20 * p.packSize);
-    expect(await setStockTotal(season.id, p.id, 25, "", user.id)).toMatchObject({ ok: false }); // a change needs a reason
-    expect(await setStockTotal(season.id, p.id, 25, "пересчёт", user.id)).toEqual({ ok: true });
-    expect(await setStockTotal(season.id, p.id, 23, "брак", user.id)).toEqual({ ok: true });
-    expect(await setStockTotal(season.id, p.id, 23, "", user.id)).toEqual({ ok: true }); // same total: nothing to record
-    expect(await free()).toBe(23 * p.packSize);
+    expect(await setStockTotal(season.id, p.id, 400, "", user.id)).toEqual({ ok: true }); // no plan yet: no reason needed
+    expect(await free()).toBe(400);
+    expect(await setStockTotal(season.id, p.id, 500, "", user.id)).toMatchObject({ ok: false }); // a change needs a reason
+    expect(await setStockTotal(season.id, p.id, 500, "пересчёт", user.id)).toEqual({ ok: true });
+    expect(await setStockTotal(season.id, p.id, 463, "брак", user.id)).toEqual({ ok: true });
+    expect(await setStockTotal(season.id, p.id, 463, "", user.id)).toEqual({ ok: true }); // same total: nothing to record
+    expect(await free()).toBe(463);
     const adj = await db.select().from(s.stockAdjustments).where(sql`${s.stockAdjustments.productId} = ${p.id}`);
-    expect(adj.map((a) => a.deltaStems).sort()).toEqual([-2 * p.packSize, 5 * p.packSize].sort());
+    expect(adj.map((a) => a.deltaStems).sort()).toEqual([-37, 100].sort());
   });
 });

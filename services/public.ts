@@ -54,7 +54,7 @@ export async function seasonCurrent() {
         const planned = input.plans.find((x) => x.productId === p.id)?.plannedStems ?? 0;
         const packs = Math.floor(n / p.packSize);
         // «не больше N белых в одном заказе»: the site's stepper stops at maxPacks, `limited` tells it why
-        // shortcut: the cap is per line, so two white lines (classic + double) would each get it; sum them here when a white double is on sale again (createOrder already counts both)
+        // shortcut: the cap is per product, so two white ones (classic + double, or a variety each) would each get it; sum them here when that happens (createOrder already counts all)
         const cap = p.color === "white" && whiteMax(s) > 0 ? Math.floor(whiteMax(s) / p.packSize) : Infinity;
         return {
           productId: p.id,

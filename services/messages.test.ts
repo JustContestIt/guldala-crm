@@ -36,6 +36,25 @@ describe.skipIf(!enabled)("Wazzup webhooks", async () => {
     expect(conv.lastInboundAt).not.toBeNull();
   });
 
+  it("writes what a voice message says into its text; a failure keeps the placeholder (12.12.2026)", async () => {
+    const heard: string[] = [];
+    const voice = (id: string) => handleWebhook({ messages: [wa(id, "", { type: "audio", contentUri: `https://store.wazzup24.com/${id}.oga` })] });
+    await msg.receiveWebhook(voice("v1"), async (uri) => (heard.push(uri), "Здравствуйте, есть красные на 8 марта?"));
+    await msg.receiveWebhook(voice("v2"), async () => {
+      throw new Error("401");
+    });
+    await msg.receiveWebhook(voice("v3"), null); // no OpenAI key
+    await receive({ messages: [wa("t1", "просто текст")] }); // a text is never sent to be heard
+    const rows = await db.select({ id: s.messages.externalMessageId, text: s.messages.text }).from(s.messages).orderBy(asc(s.messages.createdAt));
+    expect(rows).toEqual([
+      { id: "v1", text: "[голосовое] Здравствуйте, есть красные на 8 марта?" },
+      { id: "v2", text: "[голосовое сообщение]" },
+      { id: "v3", text: "[голосовое сообщение]" },
+      { id: "t1", text: "просто текст" },
+    ]);
+    expect(heard).toEqual(["https://store.wazzup24.com/v1.oga"]);
+  });
+
   it("skips the echo of a message the CRM sent, also when the echo overtakes Wazzup's answer", async () => {
     // the echo webhook lands while the send is still waiting for Wazzup: the row has no messageId yet
     const racing: MessagingProvider = {

@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CHANNEL_STATE } from "@/integrations/messaging";
 import type { Status } from "@/lib/calc";
-import { almatyDay, dmhm, hm, prettyPhone } from "@/lib/format";
+import { almatyDay, dmhm, hm, num, prettyPhone } from "@/lib/format";
 import { currentSeason, stockTable } from "@/services/catalog";
 import { channelInfo, draftClients, wroteNoOrder } from "@/services/messages";
 import { orderList } from "@/services/orders";
+import { COLORS, type Color } from "@/services/settings";
 
 export const metadata: Metadata = { title: "Сегодня" };
 
@@ -27,6 +28,12 @@ export default async function TodayPage() {
     draftClients(),
   ]);
   const label = (c: { company: string | null; name: string; phone: string }) => c.company || c.name || prettyPhone(c.phone);
+  // a color opens into its products, a variety each with its own count (Nikita 12.12.2026), in the Склад's order
+  const byColor = Map.groupBy(
+    stock.filter((r) => r.product.isActive),
+    (r) => r.product.color ?? "",
+  );
+  const low = (r: (typeof stock)[number]) => r.planned !== null && r.available < r.planned * 0.1;
 
   return (
     <div className="space-y-4">
@@ -63,21 +70,30 @@ export default async function TodayPage() {
 
       <section className="card space-y-2">
         <h2>Остатки по цветам</h2>
-        <table className="w-full text-sm">
-          <tbody className="divide-y divide-line">
-            {stock
-              .filter((r) => r.product.isActive)
-              .map((r) => {
-                const low = r.planned !== null && r.available < r.planned * 0.1;
-                return (
-                  <tr key={r.product.id}>
-                    <td className="py-1.5">{r.product.name}</td>
-                    <td className={`py-1.5 text-right font-semibold tabular-nums ${low ? "text-up" : ""}`}>{Math.floor(r.available / r.product.packSize)} пач.</td>
-                  </tr>
-                );
-              })}
-          </tbody>
-        </table>
+        <p className="text-sm text-muted">Свободно, в штуках. Нажмите на цвет — откроются сорта.</p>
+        <div className="divide-y divide-line text-sm">
+          {[...byColor].map(([color, rows]) => (
+            <details key={color}>
+              <summary className="flex cursor-pointer items-baseline justify-between gap-2 py-2">
+                <span className="font-medium capitalize">{COLORS[color as Color] ?? "без цвета"}</span>
+                <span className={`font-semibold tabular-nums ${rows.some(low) ? "text-up" : ""}`}>{num(rows.reduce((a, r) => a + Math.max(0, r.available), 0))} шт</span>
+              </summary>
+              <table className="mb-2 w-full">
+                <tbody className="divide-y divide-line">
+                  {rows.map((r) => (
+                    <tr key={r.product.id}>
+                      <td className="py-1.5 pl-4">
+                        {r.product.name}
+                        {r.product.varieties && <span className="block text-xs text-muted">{r.product.varieties}</span>}
+                      </td>
+                      <td className={`py-1.5 text-right tabular-nums ${low(r) ? "text-up" : ""}`}>{num(Math.max(0, r.available))} шт</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </details>
+          ))}
+        </div>
       </section>
 
       <section className="card space-y-2">

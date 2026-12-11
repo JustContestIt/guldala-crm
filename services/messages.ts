@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { appState, clients, conversations, messages, orderEvents } from "@/db/schema";
 import { normalizePhone } from "@/lib/format";
 import { chatAllowed, messaging, type InMessage, type MessagingProvider, type Webhook } from "@/integrations/messaging";
+import { transcribe } from "@/integrations/openai";
 import type { Actor } from "./orders";
 import { saveState } from "./settings";
 
@@ -108,7 +109,22 @@ export async function setAssistantMuted(conversationId: string, muted: boolean) 
 // A new message from a client: what the assistant answers
 export type Inbound = { id: string; conversationId: string; clientId: string; chatId: string; type: string };
 
-async function storeInbound(m: InMessage): Promise<Inbound | null> {
+// What a voice message says, into its text (Nikita 12.12.2026): the bot answers it and Tatiana reads it in the chat.
+// No OpenAI key, no link or a failure: «[голосовое сообщение]» stays, as before
+export type Listen = (uri: string) => Promise<string>;
+
+async function hear(id: string, m: InMessage, listen: Listen | null) {
+  const uri = m.attachments[0]?.uri;
+  if (m.type !== "audio" || !uri || !listen) return;
+  try {
+    const words = await listen(uri);
+    if (words) await db.update(messages).set({ text: `[голосовое] ${words}` }).where(eq(messages.id, id));
+  } catch (e) {
+    console.error(`[wazzup] voice message ${id} not transcribed:`, e instanceof Error ? e.message : e);
+  }
+}
+
+async function storeInbound(m: InMessage, listen: Listen | null): Promise<Inbound | null> {
   const { clientId, conversationId } = await whatsappConversation(`+${m.chatId}`);
   const [row] = await db
     .insert(messages)
@@ -117,6 +133,7 @@ async function storeInbound(m: InMessage): Promise<Inbound | null> {
     .returning({ id: messages.id, createdAt: messages.createdAt });
   if (!row) return null; // a repeated webhook: stored and answered the first time
   await db.update(conversations).set({ lastMessageAt: row.createdAt, lastInboundAt: row.createdAt }).where(eq(conversations.id, conversationId));
+  await hear(row.id, m, listen); // before the bot reads the chat
   return { id: row.id, conversationId, clientId, chatId: m.chatId, type: m.type };
 }
 
@@ -149,7 +166,7 @@ async function storeEcho(m: InMessage) {
 // Statuses only move forward: a late «delivered» doesn't undo «read»
 const BEFORE = { sent: ["queued"], delivered: ["queued", "sent"], read: ["queued", "sent", "delivered"], error: ["queued", "sent", "delivered"] } as const;
 
-export async function receiveWebhook(w: Webhook): Promise<Inbound[]> {
+export async function receiveWebhook(w: Webhook, listen: Listen | null = process.env.OPENAI_API_KEY ? transcribe : null): Promise<Inbound[]> {
   const channel = process.env.WAZZUP_CHANNEL_ID;
   const ours = w.messages.filter((m) => (!channel || m.channelId === channel) && chatAllowed(m.chatId));
   const skipped = w.messages.length - ours.length;
@@ -167,7 +184,7 @@ export async function receiveWebhook(w: Webhook): Promise<Inbound[]> {
   for (const m of ours) {
     if (m.isEcho) await storeEcho(m);
     else {
-      const r = await storeInbound(m);
+      const r = await storeInbound(m, listen);
       if (r) fresh.push(r);
     }
   }

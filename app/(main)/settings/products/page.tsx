@@ -9,7 +9,7 @@ import { db } from "@/db";
 import { products, stockAdjustments, users } from "@/db/schema";
 import { requireOwner } from "@/lib/auth";
 import type { Status } from "@/lib/calc";
-import { dm, dmhm } from "@/lib/format";
+import { dm, dmhm, num } from "@/lib/format";
 import { SEASON_STATUS } from "@/lib/settings";
 import { slugOf, varietyNames } from "@/lib/slug";
 import { currentSeason, holds, stockTable, tulips, type Product, type Season } from "@/services/catalog";
@@ -23,7 +23,7 @@ export const metadata: Metadata = { title: "Склад" };
 type Stock = { planned: number | null; adjusted: number; reserved: number; issued: number; available: number };
 type Hold = Awaited<ReturnType<typeof holds>>[number];
 const NONE: Stock = { planned: null, adjusted: 0, reserved: 0, issued: 0, available: 0 };
-const packs = (stems: number, p?: Product) => Math.floor(stems / (p?.packSize ?? 20));
+const pcs = (stems: number) => `${num(stems)} шт`; // the Склад counts flowers, not packs (Nikita 12.12.2026)
 const total = (s: Stock) => (s.planned ?? 0) + s.adjusted;
 const stemsOf = (hs: Hold[], st: Status[]) => hs.filter((h) => st.includes(h.status)).reduce((a, h) => a + h.qtyStems, 0);
 // the «Брони» tab's filter (review 09.11.2026, К6а)
@@ -37,14 +37,14 @@ const FILTER: Record<string, { label: string; st: Status[] }> = {
 const photosOn = () => process.env.VARIETY_PHOTOS === "1";
 const chip = (on: boolean) => `shrink-0 rounded-full border px-3 py-1.5 text-sm ${on ? "border-accent bg-accent text-white" : "border-line bg-white"}`;
 
-// One form for a product and its stock (Nikita 09.11.2026): the packs typed here are the season total; a change of an existing total needs a reason
+// One form for a product and its stock (Nikita 09.11.2026): the flowers typed here are the season total; a change of an existing total needs a reason
 function ProductForm({ p, s, season, next }: { p?: Product; s: Stock; season: Season | null; next: number }) {
   const open = season && season.status !== "closed";
   return (
     <ActionForm action={saveProductAction} className="grid grid-cols-2 gap-3">
       {p && <input type="hidden" name="id" value={p.id} />}
       <Field label="Название" className="col-span-2">
-        <input name="name" className="input" defaultValue={p?.name} placeholder="Жёлтый махровый" required />
+        <input name="name" className="input" defaultValue={p?.name} placeholder="Жёлтый классический Novi Sun" required />
       </Field>
       <Field label="Тип">
         <select name="tulipType" className="input" defaultValue={p?.tulipType ?? "classic"}>
@@ -67,15 +67,16 @@ function ProductForm({ p, s, season, next }: { p?: Product; s: Stock; season: Se
       <Field label="Сорта внутри" className="col-span-2">
         <input name="varieties" className="input" defaultValue={p?.varieties ?? ""} placeholder="Cadenza, Monte Carlo" />
         <span className="mt-1 block text-xs font-normal text-muted">
-          Через запятую. Новое название сразу появится на сайте в этом цвете, его можно заказать.{" "}
+          Сорт этого товара или несколько через запятую — тогда у них общее количество. Выносите сорт в отдельный товар — уберите его из «Сорта
+          внутри» прежнего товара и уменьшите там количество. Новое название сразу появится на сайте в этом цвете, его можно заказать.{" "}
           {photosOn() ? "После сохранения ниже добавьте его фото." : "Фото и описание к нему добавляет разработчик."}
         </span>
       </Field>
       {open && (
         <>
           <input type="hidden" name="seasonId" value={season.id} />
-          <Field label="Всего пачек" className={s.planned === null ? "col-span-2" : ""}>
-            <input name="packs" inputMode="numeric" className="input" placeholder="0" defaultValue={s.planned === null ? "" : packs(total(s), p)} />
+          <Field label="Всего штук" className={s.planned === null ? "col-span-2" : ""}>
+            <input name="stems" inputMode="numeric" className="input" placeholder="0" defaultValue={s.planned === null ? "" : total(s)} />
           </Field>
           {s.planned !== null && (
             <Field label="Причина, если меняете">
@@ -84,7 +85,7 @@ function ProductForm({ p, s, season, next }: { p?: Product; s: Stock; season: Se
           )}
           {s.reserved + s.issued > 0 && (
             <p className="col-span-2 -mt-2 text-xs text-muted">
-              В заказах {packs(s.reserved + s.issued, p)} пач. — меньше этого не ставьте, иначе заказам не хватит.
+              В заказах {pcs(s.reserved + s.issued)} — меньше этого не ставьте, иначе заказам не хватит.
             </p>
           )}
         </>
@@ -151,7 +152,7 @@ function HoldList({ hs }: { hs: Hold[] }) {
           <Link href={`/orders/${h.orderId}`} className="min-w-0 flex-1">
             <span className="font-semibold text-accent underline">{h.number}</span> · {h.client}
             <span className="block text-muted">
-              {h.qtyPacks} пач.{h.issuedStems > 0 && ` · выдано ${h.issuedStems} шт`}
+              {pcs(h.qtyStems)}{h.issuedStems > 0 && ` · выдано ${pcs(h.issuedStems)}`}
               {h.pickupDate && ` · выдача ${dm(h.pickupDate)}`}
             </span>
           </Link>
@@ -218,7 +219,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
             .map(({ p, hs }) => (
               <section key={p.id} id={`p-${p.id}`} className="card scroll-mt-4 space-y-1">
                 <h2 className="flex items-baseline justify-between gap-3">
-                  {p.name} <span className="text-sm font-normal text-muted tabular-nums">{packs(stemsOf(hs, FILTER[filter].st), p)} пач.</span>
+                  {p.name} <span className="text-sm font-normal text-muted tabular-nums">{pcs(stemsOf(hs, FILTER[filter].st))}</span>
                 </h2>
                 <HoldList hs={hs} />
               </section>
@@ -228,7 +229,8 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
       ) : (
         <>
           <p className="text-sm text-muted">
-            Товар — цвет и тип тюльпана, например «Жёлтый махровый»; сорта вписываются внутрь. Сайт и бот показывают его в выбранном цвете. Цена — по сетке
+            Товар — сорт со своим количеством, например «Жёлтый классический Novi Sun», или несколько сортов одного цвета с общим количеством. В одном
+            цвете может быть сколько угодно товаров. Сайт показывает сорта в выбранном цвете, заказ берёт штуки с товара своего сорта. Цена — по сетке
             сезона для типа. Нажмите на товар, чтобы увидеть, у кого он в заказах, изменить его или количество.
           </p>
 
@@ -241,8 +243,8 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
               </Field>
               <Submit>Сохранить</Submit>
               <p className="w-full text-xs text-muted">
-                По этому числу считают новые заказы, сайт и бот. Уже оформленные заказы не меняются. Остатки хранятся в цветках: с другим размером пачки число
-                пачек на складе пересчитается — проверьте «Всего пачек».
+                По этому числу считают новые заказы, сайт и бот. Уже оформленные заказы не меняются. Остатки на складе — в штуках, размер пачки их не
+                меняет.
               </p>
             </ActionForm>
           )}
@@ -262,13 +264,13 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                   <span className={`font-medium ${p.isActive ? "" : "text-muted line-through"}`}>{p.name}</span>
                   {season && (
                     <span className={`text-sm tabular-nums ${s.planned === null ? "text-warn" : "text-muted"}`}>
-                      {s.planned === null ? "количество не задано" : `свободно ${packs(Math.max(0, s.available), p)} из ${packs(total(s), p)} пач.`}
+                      {s.planned === null ? "количество не задано" : `свободно ${num(Math.max(0, s.available))} из ${pcs(total(s))}`}
                     </span>
                   )}
                 </summary>
                 <div className="mt-3 space-y-3">
                   {season && s.planned !== null && (
-                    // review 09.11.2026, К6: «сколько всего, сколько в заказе, у кого в заказе»
+                    // review 09.11.2026, К6: «сколько всего, сколько в заказе, у кого в заказе»; in flowers since 12.12.2026
                     <dl className="grid grid-cols-3 gap-2 text-center text-sm sm:grid-cols-5">
                       {(
                         [
@@ -281,7 +283,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                       ).map(([k, v]) => (
                         <div key={k} className="rounded-xl bg-surface px-2 py-1.5">
                           <dt className="text-xs text-muted">{k}</dt>
-                          <dd className="text-lg font-bold tabular-nums">{packs(v, p)}</dd>
+                          <dd className="text-lg font-bold tabular-nums">{num(v)}</dd>
                         </div>
                       ))}
                     </dl>

@@ -1,5 +1,5 @@
 // The only place the CRM talks to OpenAI (spec §19). services/assistant.ts calls the model through `respond`; tests pass a fake.
-import OpenAI from "openai";
+import OpenAI, { toFile } from "openai";
 import { toResponseInputItems } from "openai/lib/responses/ResponseInputItems";
 import type { ResponseInputItem } from "openai/resources/responses/responses";
 
@@ -44,6 +44,21 @@ export const respond: Model = async ({ model, effort, instructions, input, tools
     usage: u && { in: u.input_tokens, cached: u.input_tokens_details.cached_tokens, out: u.output_tokens },
   };
 };
+
+// A client's voice message as text (Nikita 12.12.2026): OpenAI's newest speech model, the language found by itself (Russian
+// or Kazakh). The file is Wazzup's contentUri; OpenAI tells the format by the name, WhatsApp's voice notes are ogg
+const AUDIO = ["flac", "mp3", "mp4", "mpeg", "mpga", "m4a", "ogg", "wav", "webm"];
+export const TRANSCRIBE_MODEL = "gpt-transcribe";
+
+export async function transcribe(uri: string): Promise<string> {
+  const res = await fetch(uri, { signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`аудио не скачалось: ${res.status}`);
+  const ext = new URL(uri).pathname.split(".").pop()?.toLowerCase() ?? "";
+  const file = await toFile(res, `voice.${AUDIO.includes(ext) ? ext : "ogg"}`);
+  const r = await openai().audio.transcriptions.create({ model: TRANSCRIBE_MODEL, file });
+  console.log(`[openai] ${TRANSCRIBE_MODEL}: ${r.text.length} chars`);
+  return r.text.trim();
+}
 
 // Chat models for the assistant: text in and out with function calling. No dated snapshots, audio, voice, images,
 // search, embeddings, «pro», old gpt-3.5 / gpt-4, and none past their shutdown date (the rest keep it to show).
