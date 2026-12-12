@@ -106,7 +106,7 @@ export async function holds(seasonId: string) {
     .innerJoin(orders, eq(orders.id, orderItems.orderId))
     .innerJoin(clients, eq(clients.id, orders.clientId))
     .where(and(eq(orders.seasonId, seasonId), inArray(orders.status, RESERVING)))
-    .orderBy(asc(orders.pickupDate), asc(orders.number));
+    .orderBy(asc(orders.pickupDate), asc(orders.createdAt));
 }
 
 // Serialises everything that takes stock in a season (spec §9: SELECT … FOR UPDATE on stock_plans)

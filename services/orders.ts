@@ -1,7 +1,8 @@
 // Every change of an order's status or money goes through here: one transaction, one order_events row (spec §3.10)
+import { randomInt } from "node:crypto";
 import { and, asc, desc, eq, ilike, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { db, type Db } from "@/db";
-import { clients, orderEvents, orderItems, orders, payments, products, seasons, users } from "@/db/schema";
+import { clients, orderEvents, orderItems, orders, payments, products, users } from "@/db/schema";
 import {
   discounted,
   dueOnline,
@@ -319,12 +320,11 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
           },
         })
         .returning({ id: clients.id });
-      const [{ seq }] = await tx
-        .update(seasons)
-        .set({ orderSeq: sql`${seasons.orderSeq} + 1` })
-        .where(eq(seasons.id, season.id))
-        .returning({ seq: seasons.orderSeq });
-      const number = `T-${season.peakDate.slice(0, 4)}-${String(seq).padStart(4, "0")}`;
+      // six random digits: neither the year nor how many orders there are (Nikita 12.12.2026); lockStock above
+      // serializes order creation, so a number checked free here is still free at the insert
+      let number: string;
+      do number = String(randomInt(100_000, 1_000_000));
+      while ((await tx.select({ id: orders.id }).from(orders).where(eq(orders.number, number)).limit(1)).length);
 
       const [o] = await tx
         .insert(orders)

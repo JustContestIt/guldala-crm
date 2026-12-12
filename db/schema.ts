@@ -81,7 +81,7 @@ export const seasons = pgTable("seasons", {
   pickupTo: date().notNull(),
   status: seasonStatus().notNull().default("planning"),
   settings: jsonb().$type<SeasonSettings>().notNull(),
-  orderSeq: integer().notNull().default(0), // last order number issued in the season, T-2027-NNNN
+  orderSeq: integer().notNull().default(0), // unused since 12.12.2026: order numbers are six random digits (services/orders.ts)
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });

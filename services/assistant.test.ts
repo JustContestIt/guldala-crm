@@ -230,7 +230,7 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     const m = script([{ name: "ready_to_pay", args: { orderNumber: o.number.toLowerCase(), prepaymentPct: 60 } }], "Менеджер выставит счёт Kaspi на ваш номер.");
     await say("готов внести 60%", m.model);
     expect(m.asked[0].input[0]).toMatchObject({
-      content: expect.stringMatching(/T-2027-0001 — Новый, 24\s000\s₸, предоплата 40 % — 9\s600\s₸ не внесена, бронь ещё не подтверждена менеджером, вывоз 2027-03-06/),
+      content: expect.stringMatching(/\d{6} — Новый, 24\s000\s₸, предоплата 40 % — 9\s600\s₸ не внесена, бронь ещё не подтверждена менеджером, вывоз 2027-03-06/),
     });
     expect(m.outputs(1)[0].done).toMatch(/готов внести предоплату 14\s400\s₸, подтвердит бронь и выставит счёт Kaspi/);
     const [after] = await db.select().from(s.orders);
