@@ -72,7 +72,7 @@ describe.skipIf(!enabled)("public API", async () => {
     const res = await post(order([{ productId: pink, packs: 4 }]));
     expect(res.status).toBe(200);
     const r = await res.json();
-    expect(r).toMatchObject({ orderNumber: expect.stringMatching(/^\d{6}$/), total: 24_000, prepaymentAmount: 9_600, pricesLockedAt: null });
+    expect(r).toMatchObject({ orderNumber: expect.stringMatching(/^\d{8}$/), total: 24_000, prepaymentAmount: 9_600, pricesLockedAt: null });
     expect(r.holdUntil).toBeNull(); // no hold until Tatiana confirms
     const [o] = await db.select().from(s.orders);
     expect(o).toMatchObject({ status: "new", channel: "site", createdBy: "client", publicToken: r.token });
@@ -124,7 +124,7 @@ describe.skipIf(!enabled)("public API", async () => {
     const { token } = await (await post(order([{ productId: pink, packs: 4 }]), "10.0.0.4")).json();
     const o = (await pub.orderByToken(token))!;
     expect(o).toMatchObject({
-      orderNumber: expect.stringMatching(/^\d{6}$/),
+      orderNumber: expect.stringMatching(/^\d{8}$/),
       status: "new",
       prepaymentPct: 40,
       total: 24_000,

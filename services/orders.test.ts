@@ -131,10 +131,10 @@ describe.skipIf(!enabled)("orders service", async () => {
     expect((await db.select().from(s.orders).where(eq(s.orders.id, plain.id)))[0]).toMatchObject({ storageFee: 0, total: 24_000 });
   });
 
-  it("numbers orders with six random digits", async () => {
+  it("numbers orders with eight random digits", async () => {
     const a = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 4 }] }, actor));
     const b = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 4 }] }, actor));
-    expect([a.number, b.number]).toEqual([expect.stringMatching(/^[1-9]\d{5}$/), expect.stringMatching(/^[1-9]\d{5}$/)]); // no year, no counter
+    expect([a.number, b.number]).toEqual([expect.stringMatching(/^[1-9]\d{7}$/), expect.stringMatching(/^[1-9]\d{7}$/)]); // no year, no counter
     expect(a.number).not.toBe(b.number);
   });
 

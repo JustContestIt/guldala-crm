@@ -320,10 +320,10 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
           },
         })
         .returning({ id: clients.id });
-      // six random digits: neither the year nor how many orders there are (Nikita 12.12.2026); lockStock above
+      // eight random digits: neither the year nor how many orders there are (Nikita 12.12.2026); lockStock above
       // serializes order creation, so a number checked free here is still free at the insert
       let number: string;
-      do number = String(randomInt(100_000, 1_000_000));
+      do number = String(randomInt(10_000_000, 100_000_000));
       while ((await tx.select({ id: orders.id }).from(orders).where(eq(orders.number, number)).limit(1)).length);
 
       const [o] = await tx
