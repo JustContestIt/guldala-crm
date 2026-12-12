@@ -86,7 +86,7 @@ const TOOLS: Tool[] = [
     description:
       "Клиент готов внести предоплату по уже оформленному заказу из контекста: отметить заказ для менеджера, он выставит счёт Kaspi на номер клиента. Бот после этого отвечает дальше.",
     parameters: object({
-      orderNumber: { type: "string", description: "номер заказа из контекста, восемь цифр, например 48291573" },
+      orderNumber: { type: "string", description: "номер заказа из контекста, восемь цифр через дефис, например 4829-1573" },
       prepaymentPct: nullable("integer", "% предоплаты, если клиент назвал другой: от 40 до 100, шаг 10; null — как в заказе"),
     }),
   },
@@ -228,10 +228,12 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
 
   // The invoice is the manager's (10.12.2026): the bot only marks the order «клиент готов оплатить» on the board
   async ready_to_pay(a, c) {
+    const typed = str(a.orderNumber, 20).trim().toUpperCase();
+    const number = /^\d{4}[\s-]?\d{4}$/.test(typed) ? `${typed.slice(0, 4)}-${typed.slice(-4)}` : typed; // 48291573 or 4829 1573
     const [o] = await db
       .select({ id: orders.id, pct: orders.prepaymentPct })
       .from(orders)
-      .where(and(eq(orders.clientId, c.clientId), eq(orders.number, str(a.orderNumber, 20).trim().toUpperCase())));
+      .where(and(eq(orders.clientId, c.clientId), eq(orders.number, number)));
     if (!o) return { error: "У клиента нет заказа с таким номером — номер возьми из контекста" };
     if (a.prepaymentPct != null && num(a.prepaymentPct) !== o.pct) {
       const r = await setPrepaymentPct(o.id, num(a.prepaymentPct), null);

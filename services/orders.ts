@@ -320,10 +320,10 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
           },
         })
         .returning({ id: clients.id });
-      // eight random digits: neither the year nor how many orders there are (Nikita 12.12.2026); lockStock above
+      // eight random digits shown as 4829-1573, easier to read out: neither the year nor how many orders there are (Nikita 12.12.2026); lockStock above
       // serializes order creation, so a number checked free here is still free at the insert
       let number: string;
-      do number = String(randomInt(10_000_000, 100_000_000));
+      do number = String(randomInt(10_000_000, 100_000_000)).replace(/^\d{4}/, "$&-");
       while ((await tx.select({ id: orders.id }).from(orders).where(eq(orders.number, number)).limit(1)).length);
 
       const [o] = await tx
@@ -832,6 +832,7 @@ export async function orderList(f: { seasonId: string; statuses: Status[]; q: st
         q
           ? or(
               ilike(orders.number, `%${q}%`),
+              digits.length >= 4 ? ilike(sql`replace(${orders.number}, '-', '')`, `%${digits}%`) : undefined, // typed without the dash
               ilike(clients.name, `%${q}%`),
               ilike(clients.company, `%${q}%`),
               digits.length >= 4 ? ilike(clients.phone, `%${digits}%`) : undefined,
