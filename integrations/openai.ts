@@ -19,7 +19,24 @@ export const DEFAULT_MODEL = "gpt-6-luna";
 export const DEFAULT_EFFORT: Effort = "low";
 
 let client: OpenAI | undefined;
-const openai = () => (client ??= new OpenAI({ timeout: 60_000, maxRetries: 1 })); // OPENAI_API_KEY; one retry on network errors, 429 and 5xx, as wazzup.ts
+// OPENAI_API_KEY; one retry on network errors, 429 and 5xx, as wazzup.ts. A key saved in «Настройки → Ключи» swaps the client.
+const openai = () => {
+  if (!client || client.apiKey !== process.env.OPENAI_API_KEY) {
+    client = new OpenAI({ timeout: 60_000, maxRetries: 1 });
+    models = null;
+  }
+  return client;
+};
+
+// «Настройки → Ключи»: a key OpenAI accepts lists the models, on an empty balance too. null = accepted
+export async function checkKey(apiKey: string) {
+  try {
+    await new OpenAI({ apiKey, timeout: 15_000, maxRetries: 0 }).models.list();
+    return null;
+  } catch (e) {
+    return e instanceof OpenAI.AuthenticationError ? "OpenAI не принял ключ" : `OpenAI не ответил: ${e instanceof Error ? e.message : e}`;
+  }
+}
 
 export const respond: Model = async ({ model, effort, instructions, input, tools }) => {
   const started = Date.now();

@@ -33,6 +33,11 @@ export default async function MorePage() {
                 Ассистент
               </Link>
             </li>
+            <li>
+              <Link href="/settings/keys" className="block px-4 py-3 font-medium">
+                Ключи
+              </Link>
+            </li>
           </>
         )}
       </ul>

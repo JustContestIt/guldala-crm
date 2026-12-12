@@ -6,7 +6,7 @@ const BASE = "https://api.wazzup24.com/v3";
 
 // Error codes of POST /v3/message, webhook subscription and status webhooks in Tatiana's words
 const ERRORS: Record<string, string> = {
-  CHANNEL_NOT_FOUND: "канал WhatsApp не найден в Wazzup — проверьте WAZZUP_CHANNEL_ID",
+  CHANNEL_NOT_FOUND: "канал WhatsApp не найден в Wazzup — сохраните ключ заново в «Настройки → Ключи»",
   CHANNEL_BLOCKED: "канал WhatsApp выключен в Wazzup",
   CHANNEL_NO_MONEY: "канал WhatsApp не оплачен в Wazzup",
   MESSAGE_CHANNEL_UNAVAILABLE: "телефон с WhatsApp не в сети",
@@ -36,14 +36,14 @@ const json = (s: string): unknown => {
 };
 const list = (v: unknown) => (Array.isArray(v) ? v.map(obj) : []);
 
-async function call(method: "GET" | "POST" | "PATCH", path: string, body?: unknown): Promise<unknown> {
+async function call(method: "GET" | "POST" | "PATCH", path: string, body?: unknown, token = process.env.WAZZUP_API_TOKEN): Promise<unknown> {
   // one retry on network errors and 5xx; crmMessageId makes a repeated send safe on Wazzup's side
   for (let attempt = 1; ; attempt++) {
     let res: Response;
     try {
       res = await fetch(BASE + path, {
         method,
-        headers: { Authorization: `Bearer ${process.env.WAZZUP_API_TOKEN}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(10_000),
       });
@@ -60,11 +60,17 @@ async function call(method: "GET" | "POST" | "PATCH", path: string, body?: unkno
     // the retry hit Wazzup's 60 s crmMessageId dedup: the first attempt was delivered, its answer got lost
     if (attempt > 1 && code === "REPEATED_CRM_MESSAGE_ID") return {};
     if (res.status >= 500 && attempt < 2) continue;
-    if (res.status === 401) throw new Error("Wazzup не принял ключ API — проверьте WAZZUP_API_TOKEN");
+    if (res.status === 401) throw new Error("Wazzup не принял ключ API");
     if (res.status === 429) throw new Error("Wazzup просит подождать: слишком много запросов");
     throw new Error(code ? wazzupError(code) : `Wazzup ответил ${res.status}`);
   }
 }
+
+// The account's plain WhatsApp channels by a key ("wapi" is WABA, not ours): «Настройки → Ключи» checks a new key with it
+export const whatsappChannels = async (token: string) =>
+  list(await call("GET", "/channels", undefined, token))
+    .filter((c) => c.transport === "whatsapp")
+    .map((c) => ({ channelId: str(c.channelId), state: str(c.state), phone: str(c.plainId) ? `+${str(c.plainId)}` : null }));
 
 export const wazzup: MessagingProvider = {
   name: "wazzup",

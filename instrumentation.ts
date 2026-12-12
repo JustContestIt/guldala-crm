@@ -2,6 +2,9 @@
 // (services/confirmations.ts sendReminders)
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  // keys saved in «Настройки → Ключи» replace the .env ones before the first request
+  const { loadKeys } = await import("@/services/keys");
+  await loadKeys().catch((e) => console.error(`[keys] not loaded, the .env ones stay: ${e}`));
   const g = globalThis as { reminders?: ReturnType<typeof setInterval> };
   if (g.reminders) return; // a dev reload registers again
   const { sendReminders } = await import("@/services/confirmations");

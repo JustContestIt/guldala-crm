@@ -58,7 +58,7 @@ export const CHANNEL_STATE: Record<string, string> = {
   foreignphone: "QR-код отсканирован с другого номера",
   waitForPassword: "нужен пароль двухфакторной защиты",
   blocked: "канал заблокирован",
-  not_found: "канал не найден — проверьте WAZZUP_CHANNEL_ID",
+  not_found: "канал не найден — сохраните ключ Wazzup заново в «Настройки → Ключи»",
 };
 
 const testPhones = () =>

@@ -8,6 +8,7 @@ import { fromForm, TYPES } from "@/lib/grid";
 import { CHANNEL_STATE } from "@/integrations/messaging";
 import { EFFORTS } from "@/integrations/openai";
 import { MODES, PROMPT_PARTS, saveAssistantSettings, savePrompt } from "@/services/assistant";
+import { saveKeys } from "@/services/keys";
 import { connectChannel } from "@/services/messages";
 import * as svc from "@/services/settings";
 
@@ -114,6 +115,13 @@ export async function connectWhatsappAction(): Promise<FormState> {
   await requireOwner();
   const r = await connectChannel();
   return r.ok ? done(`Вебхуки подписаны. Канал: ${CHANNEL_STATE[r.state] ?? r.state}`) : (refresh(), { error: r.error });
+}
+
+// «Настройки → Ключи»: each key is checked with its service before anything is saved
+export async function keysAction(_: FormState, fd: FormData): Promise<FormState> {
+  await requireOwner();
+  const r = await saveKeys({ wazzup: str(fd, "wazzup", 1000), openai: str(fd, "openai", 1000) });
+  return r.ok ? done(r.message) : { error: r.error };
 }
 
 // «Настройки → Ассистент»: the bot's rules or knowledge, used from the next client message on

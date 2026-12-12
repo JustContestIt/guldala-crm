@@ -48,7 +48,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
       <h1>Ассистент</h1>
       <section className="card space-y-2 text-sm">
         <p>Бот отвечает на входящие в WhatsApp по правилам и базе знаний ниже и оформляет заказ, как сайт. В чате, где Татьяна ответила сама, бот молчит — включить его снова можно в карточке клиента.</p>
-        {!key && <p className="text-up">Нет OPENAI_API_KEY — ассистент молчит.</p>}
+        {!key && <p className="text-up">Нет ключа OpenAI (Настройки → Ключи) — ассистент молчит.</p>}
         {listError && <p className="text-warn">Список моделей OpenAI не загрузился: {listError}</p>}
         {tests && <p className="text-warn">Тестовый режим: бот отвечает только номерам {tests}.</p>}
       </section>

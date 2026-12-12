@@ -28,7 +28,7 @@ it("explains Wazzup's errors in words, not JSON", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status: 400 })));
   await expect(wazzup.send(m)).rejects.toThrow(/^телефон с WhatsApp не в сети$/);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("", { status: 401 })));
-  await expect(wazzup.send(m)).rejects.toThrow("WAZZUP_API_TOKEN");
+  await expect(wazzup.send(m)).rejects.toThrow("Wazzup не принял ключ API");
 });
 
 it("subscribes the webhooks and keeps the secret in the address out of the log", async () => {

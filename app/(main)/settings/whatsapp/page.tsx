@@ -38,7 +38,7 @@ export default async function WhatsappPage() {
           <span className="text-muted">Последний вебхук</span>
           <span>{ch.webhookAt ? dmhm(ch.webhookAt) : "ещё не было"}</span>
         </div>
-        {fake && <p className="text-warn">Wazzup не подключён (нет WAZZUP_API_TOKEN): сообщения только пишутся в журнал.</p>}
+        {fake && <p className="text-warn">Wazzup не подключён: нет ключа (Настройки → Ключи), сообщения только пишутся в журнал.</p>}
         {tests && <p className="text-warn">Тестовый режим: CRM пишет, принимает и отвечает только номерам {tests}.</p>}
       </section>
       <ActionForm action={connectWhatsappAction} className="card space-y-3">
