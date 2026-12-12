@@ -1,9 +1,7 @@
 import { desc, eq } from "drizzle-orm";
 import type { Metadata } from "next";
-import Image from "next/image";
 import Link from "next/link";
 import { ActionForm, Submit } from "@/components/ActionForm";
-import { PhotoUpload } from "@/components/PhotoUpload";
 import { Field, StatusBadge } from "@/components/ui";
 import { db } from "@/db";
 import { products, stockAdjustments, users } from "@/db/schema";
@@ -11,12 +9,10 @@ import { requireOwner } from "@/lib/auth";
 import type { Status } from "@/lib/calc";
 import { dm, dmhm, num } from "@/lib/format";
 import { SEASON_STATUS } from "@/lib/settings";
-import { slugOf, varietyNames } from "@/lib/slug";
 import { currentSeason, holds, stockTable, tulips, type Product, type Season } from "@/services/catalog";
 import { expireHolds } from "@/services/orders";
-import { listPhotos, MAX_PHOTOS } from "@/services/photos";
 import { COLORS, lineLabel } from "@/services/settings";
-import { deletePhotoAction, deleteProductAction, packSizeAction, saveProductAction, uploadPhotoAction } from "../actions";
+import { deleteProductAction, packSizeAction, saveProductAction } from "../actions";
 
 export const metadata: Metadata = { title: "Склад" };
 
@@ -33,8 +29,6 @@ const FILTER: Record<string, { label: string; st: Status[] }> = {
   prepaid: { label: "Оплачено", st: ["prepaid"] },
   ready: { label: "На выдачу", st: ["ready"] },
 };
-// «Фото сортов для сайта» is switched by the environment: off in production for now (Nikita 10.12.2026), VARIETY_PHOTOS=1 turns it on
-const photosOn = () => process.env.VARIETY_PHOTOS === "1";
 const chip = (on: boolean) => `shrink-0 rounded-full border px-3 py-1.5 text-sm ${on ? "border-accent bg-accent text-white" : "border-line bg-white"}`;
 
 // One form for a product and its stock (Nikita 09.11.2026): the flowers typed here are the season total; a change of an existing total needs a reason
@@ -68,8 +62,7 @@ function ProductForm({ p, s, season, next }: { p?: Product; s: Stock; season: Se
         <input name="varieties" className="input" defaultValue={p?.varieties ?? ""} placeholder={p ? "Novi Sun" : "пусто — как в названии"} />
         <span className="mt-1 block text-xs font-normal text-muted">
           По этим названиям сайт находит товар сорта. Обычно — одно, как в названии товара; несколько через запятую — у них общее количество.
-          Новое название сразу появится на сайте в этом цвете, его можно заказать.{" "}
-          {photosOn() ? "После сохранения ниже добавьте его фото." : "Фото и описание к нему добавляет разработчик."}
+          Новое название сразу появится на сайте в этом цвете, его можно заказать. Фото и описание к нему добавляет разработчик.
         </span>
       </Field>
       {open && (
@@ -104,49 +97,10 @@ function ProductForm({ p, s, season, next }: { p?: Product; s: Stock; season: Se
   );
 }
 
-// Each variety's photos for the site (Nikita 10.12.2026): the names are the saved «Сорта внутри», the files — services/photos.ts
-function VarietyPhotos({ p, photos }: { p: Product; photos: Record<string, string[]> }) {
-  // one row per slug: «Polar Bear, polar bear» is one variety and one folder
-  const names = varietyNames(p.varieties).filter((n, i, all) => slugOf(n) && all.findIndex((m) => slugOf(m) === slugOf(n)) === i);
-  if (!names.length) return null;
-  return (
-    <section className="space-y-3 border-t border-line pt-3">
-      <p className="text-sm font-semibold">Фото сортов для сайта</p>
-      <p className="text-xs text-muted">
-        Первое фото стоит на карточке сорта. Пока своих фото нет, сайт показывает фото из каталога, а у нового сорта — цветной кружок. Загруженные фото
-        заменяют фото из каталога и появляются на сайте в течение минуты.
-      </p>
-      {names.map((name) => {
-        const slug = slugOf(name);
-        const files = photos[slug] ?? [];
-        return (
-          <div key={slug} className="space-y-1">
-            <p className="text-sm">{name}</p>
-            <div className="flex flex-wrap items-start gap-2">
-              {files.map((f) => (
-                <ActionForm key={f} action={deletePhotoAction} className="w-20 space-y-1" toast>
-                  <input type="hidden" name="slug" value={slug} />
-                  <input type="hidden" name="file" value={f} />
-                  {/* as uploaded: 1600 px at most, no need for the image optimizer here */}
-                  <Image src={`/media/${slug}/${f}`} alt={`${name}, фото`} width={80} height={80} unoptimized className="size-20 rounded-xl object-cover" />
-                  <Submit className="min-h-8 w-full px-1 text-xs text-up" confirm={`Удалить это фото сорта «${name}»?`}>
-                    Удалить
-                  </Submit>
-                </ActionForm>
-              ))}
-              {files.length < MAX_PHOTOS && <PhotoUpload action={uploadPhotoAction} variety={name} left={MAX_PHOTOS - files.length} />}
-            </div>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
 const freeOf = (s: Stock) => (s.planned === null ? "количество не задано" : `свободно ${num(Math.max(0, s.available))} из ${pcs(total(s))}`);
 
 // A variety in its group: a tap opens what it is, who holds it, and the form (Nikita 12.12.2026)
-function ProductItem({ p, s, hs, season, next, photos }: { p: Product; s: Stock; hs: Hold[]; season: Season | null; next: number; photos: Record<string, string[]> }) {
+function ProductItem({ p, s, hs, season, next }: { p: Product; s: Stock; hs: Hold[]; season: Season | null; next: number }) {
   return (
     <details className="py-1">
       <summary className="flex cursor-pointer flex-wrap items-baseline justify-between gap-x-3 py-1.5">
@@ -188,7 +142,6 @@ function ProductItem({ p, s, hs, season, next, photos }: { p: Product; s: Stock;
           </div>
         )}
         <ProductForm p={p} s={s} season={season} next={next} />
-        {photosOn() && <VarietyPhotos p={p} photos={photos} />}
         <ActionForm action={deleteProductAction}>
           <input type="hidden" name="id" value={p.id} />
           <Submit className="w-full text-up" confirm={`Удалить «${p.name}» насовсем? Вернуть его будет нельзя.`}>
@@ -242,7 +195,6 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
           .orderBy(desc(stockAdjustments.createdAt))
       : [];
   const shown = held.filter((h) => FILTER[filter].st.includes(h.status));
-  const photos = tab === "products" && photosOn() ? await listPhotos() : {};
 
   return (
     <div className="space-y-4">
@@ -332,7 +284,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                 </summary>
                 <div className="mt-2 divide-y divide-line border-t border-line">
                   {group.map(({ product: p, ...s }) => (
-                    <ProductItem key={p.id} p={p} s={s} hs={held.filter((h) => h.productId === p.id)} season={season} next={next} photos={photos} />
+                    <ProductItem key={p.id} p={p} s={s} hs={held.filter((h) => h.productId === p.id)} season={season} next={next} />
                   ))}
                 </div>
               </details>

@@ -13,10 +13,7 @@ RUN DATABASE_URL=postgres://build@localhost/build npm run build
 FROM node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3001 HOSTNAME=0.0.0.0
-# Photos uploaded on the «Склад» (services/photos.ts) live in a volume mounted here (deploy/docker-compose.yml):
-# the folder belongs to the app's user, and a new volume takes that owner from the image
-ENV UPLOADS_DIR=/data/uploads
-RUN addgroup -S app && adduser -S app -G app && mkdir -p /data/uploads && chown app:app /data/uploads
+RUN addgroup -S app && adduser -S app -G app
 COPY --from=builder --chown=app:app /app/.next/standalone ./
 COPY --from=builder --chown=app:app /app/.next/static ./.next/static
 USER app

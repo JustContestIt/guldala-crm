@@ -12,7 +12,6 @@ import { orderText } from "@/lib/templates";
 import { currentSeason, seasonRules, stockInput, tulips } from "./catalog";
 import { sendMessage, whatsappConversation } from "./messages";
 import { createOrder, openOnlinePayment, orderCard, orderView, totalsByPct, type Channel } from "./orders";
-import { listPhotos } from "./photos";
 
 export const SITE_PCTS = [40, 60, 80, 100]; // the site and the assistant offer these prepayments
 const DAY = 86_400_000;
@@ -67,8 +66,6 @@ export async function seasonCurrent() {
           varieties: varietyNames(p.varieties),
         };
       }),
-    // a variety's own photos from the Склад, by its slug: the site shows them instead of the ones built into it
-    photos: await listPhotos(),
   };
 }
 
