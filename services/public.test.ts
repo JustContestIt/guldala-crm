@@ -151,8 +151,15 @@ describe.skipIf(!enabled)("public API", async () => {
       { periodEnd: "2027-01-31", minStems: 1_000, pricePerStem: 150 },
       { periodEnd: "2027-03-08", minStems: 120, pricePerStem: 250 },
     ]);
-    expect(c.stock.find((x) => x.productId === red)).toMatchObject({ color: "red", type: "classic", status: "few", maxPacks: 1 }); // 30 < 30 % of 150
-    expect(c.stock.find((x) => x.productId === pink)).toMatchObject({ status: "many", maxPacks: 100 });
+    expect(c.stock.find((x) => x.productId === red)).toMatchObject({ color: "red", type: "classic", status: "few", maxPacks: 1 }); // one pack: «Ограниченное количество»
+    expect(c.stock.find((x) => x.productId === pink)).toMatchObject({ status: "many", maxPacks: 100 }); // 3 000 > 2 000: «В наличии»
+    await db.insert(s.stockAdjustments).values([
+      { seasonId, productId: red, deltaStems: -1, reason: "test" }, // 29: less than a pack
+      { seasonId, productId: pink, deltaStems: -1000, reason: "test" }, // 2 000 is still «Ограниченное количество»
+    ]);
+    const after = (await pub.seasonCurrent())!.stock;
+    expect(after.find((x) => x.productId === red)).toMatchObject({ status: "none", maxPacks: 0 });
+    expect(after.find((x) => x.productId === pink)).toMatchObject({ status: "few" });
     // «Сорта внутри» of the Склад go to the site as names (Nikita 10.12.2026)
     await db.update(s.products).set({ varieties: "Strong Love,  Royal Virgin , " }).where(eq(s.products.id, red));
     const stock = (await pub.seasonCurrent())!.stock;

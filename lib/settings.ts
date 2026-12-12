@@ -14,7 +14,7 @@ export type SeasonSettings = {
   issue_on_full_payment_allowed: boolean;
   price_lock_on: "prepaid" | "confirmed"; // confirmed = at the booking, for every % (Nikita 10.11.2026, К28)
   client_notifications: "manual" | "auto";
-  stock_few_below_pct: number; // the site says «мало» below this % of the plan (spec §14)
+  stock_many_above_stems: number; // the site says «В наличии» above this many free stems, «Ограниченное количество» down to one pack (client 12.12.2026)
   storage_fee_per_day: number; // ₸ per order for each day in the fridge, from the order day to pickup (spec §9)
   full_prepay_discount_pct: number; // off the grid price for a 100 % prepayment… (review 12.11.2026, Ц2)
   full_prepay_min_days: number; // …made at least this many days before pickup
@@ -38,7 +38,7 @@ export const DEFAULT_SETTINGS: SeasonSettings = {
   issue_on_full_payment_allowed: true,
   price_lock_on: "confirmed",
   client_notifications: "manual",
-  stock_few_below_pct: 30,
+  stock_many_above_stems: 2000,
   storage_fee_per_day: 1000,
   full_prepay_discount_pct: 0, // off since 03.12.2026: «условие больше не действует» (Алиям, client sheet)
   full_prepay_min_days: 30,

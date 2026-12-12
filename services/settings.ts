@@ -30,7 +30,7 @@ function seasonProblem(f: SeasonFields, s: SeasonSettings) {
   if (!(f.ordersOpenFrom && f.peakDate && f.pickupFrom && f.pickupTo)) return "Заполните все даты";
   if (!(f.pickupFrom <= f.pickupTo)) return "Окно выдачи: «с» позже «по»";
   if (!(f.ordersOpenFrom <= f.pickupFrom)) return "Приём заказов должен начаться до выдачи";
-  const ints = [s.pack_size, s.min_order_stems, s.hold_days, s.prepayment_min_pct, s.prepayment_max_pct, s.prepayment_step, s.stock_few_below_pct];
+  const ints = [s.pack_size, s.min_order_stems, s.hold_days, s.prepayment_min_pct, s.prepayment_max_pct, s.prepayment_step, s.stock_many_above_stems];
   if (ints.some((n) => !Number.isInteger(n) || n < 1)) return "Числовые параметры — целые числа больше нуля";
   if (!Number.isInteger(s.storage_fee_per_day) || s.storage_fee_per_day < 0) return "Холодильник — целое число тенге в сутки, 0 — бесплатно";
   if (!Number.isInteger(s.white_max_stems) || s.white_max_stems < 0) return "Лимит белых — целое число штук, 0 — без лимита";

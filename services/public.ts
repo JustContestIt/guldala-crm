@@ -24,7 +24,7 @@ export async function seasonCurrent() {
   const s = season.settings;
   const [rules, products, input] = await Promise.all([seasonRules(season.id), tulips(), stockInput(season.id)]);
   const free = availableStems(input);
-  const fewBelow = (s.stock_few_below_pct ?? DEFAULT_SETTINGS.stock_few_below_pct) / 100;
+  const manyAbove = s.stock_many_above_stems ?? DEFAULT_SETTINGS.stock_many_above_stems;
   const off = prepayDiscountTerms(s);
 
   return {
@@ -50,7 +50,6 @@ export async function seasonCurrent() {
       .filter((p) => p.isActive)
       .map((p) => {
         const n = Math.max(0, free.get(p.id) ?? 0);
-        const planned = input.plans.find((x) => x.productId === p.id)?.plannedStems ?? 0;
         const packs = Math.floor(n / p.packSize);
         // «не больше N белых в одном заказе»: the site's stepper stops at maxPacks, `limited` tells it why
         // shortcut: the cap is per product, so two white ones (classic + double, or a variety each) would each get it; sum them here when that happens (createOrder already counts all)
@@ -59,7 +58,8 @@ export async function seasonCurrent() {
           productId: p.id,
           color: p.color ?? "",
           type: p.tulipType as TulipType,
-          status: n === 0 ? "none" : n >= planned * fewBelow ? "many" : "few",
+          // «В наличии» above 2 000, «Ограниченное количество» down to one pack, less than a pack can't be ordered (client 12.12.2026)
+          status: packs === 0 ? "none" : n > manyAbove ? "many" : "few",
           maxPacks: Math.min(packs, cap),
           limited: cap <= packs, // the order limit, not the stock, is what stops the client
           // «Сорта внутри» of the Склад: a name the site doesn't know yet is sold there at once in this line (Nikita 10.12.2026)

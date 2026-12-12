@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { BackLink, Field } from "@/components/ui";
 import { requireOwner } from "@/lib/auth";
-import { SEASON_STATUS, whiteMax } from "@/lib/settings";
+import { DEFAULT_SETTINGS, SEASON_STATUS, whiteMax } from "@/lib/settings";
 import { getSeason } from "@/services/catalog";
 import { seasonStatusAction, updateSeasonAction } from "../../actions";
 
@@ -89,8 +89,8 @@ export default async function SeasonPage({ params }: { params: Promise<{ id: str
           <Field label="Бронь без предоплаты, дней">
             <input name="hold_days" inputMode="numeric" className="input" defaultValue={s.hold_days} />
           </Field>
-          <Field label="На сайте «мало» ниже, % плана">
-            <input name="stock_few_below_pct" inputMode="numeric" className="input" defaultValue={s.stock_few_below_pct ?? 30} />
+          <Field label="На сайте «В наличии» — больше, шт">
+            <input name="stock_many_above_stems" inputMode="numeric" className="input" defaultValue={s.stock_many_above_stems ?? DEFAULT_SETTINGS.stock_many_above_stems} />
           </Field>
           <Field label="Предоплата от, %">
             <input name="prepayment_min_pct" inputMode="numeric" className="input" defaultValue={s.prepayment_min_pct} />
