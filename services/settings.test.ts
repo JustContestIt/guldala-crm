@@ -30,6 +30,11 @@ describe.skipIf(!enabled)("products", async () => {
     expect(await saveProduct(null, { ...f, tulipType: "classic", name: "Жёлтый классический" })).toMatchObject({ ok: true });
   });
 
+  it("names a Склад group by color and type", async () => {
+    const { lineLabel } = await import("./settings");
+    expect([lineLabel("red", "classic"), lineLabel("yellow", "double"), lineLabel(null, null)]).toEqual(["Красные классические", "Жёлтые махровые", "Без цвета классические"]);
+  });
+
   it("sets a product's season total in stems: the plan first, then one adjustment by the difference with a reason", async () => {
     const [season] = await db.select().from(s.seasons);
     const [p] = await db.select().from(s.products).where(sql`${s.products.name} = 'Жёлтый классический'`);

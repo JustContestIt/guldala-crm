@@ -6,7 +6,7 @@ import { almatyDay, dmhm, hm, num, prettyPhone } from "@/lib/format";
 import { currentSeason, stockTable } from "@/services/catalog";
 import { channelInfo, draftClients, wroteNoOrder } from "@/services/messages";
 import { orderList } from "@/services/orders";
-import { COLORS, type Color } from "@/services/settings";
+import { lineLabel } from "@/services/settings";
 
 export const metadata: Metadata = { title: "Сегодня" };
 
@@ -28,10 +28,10 @@ export default async function TodayPage() {
     draftClients(),
   ]);
   const label = (c: { company: string | null; name: string; phone: string }) => c.company || c.name || prettyPhone(c.phone);
-  // a color opens into its products, a variety each with its own count (Nikita 12.12.2026), in the Склад's order
-  const byColor = Map.groupBy(
+  // a color × type opens into its varieties, each with its own count, as on the Склад (Nikita 12.12.2026)
+  const byLine = Map.groupBy(
     stock.filter((r) => r.product.isActive),
-    (r) => r.product.color ?? "",
+    (r) => lineLabel(r.product.color, r.product.tulipType),
   );
   const low = (r: (typeof stock)[number]) => r.planned !== null && r.available < r.planned * 0.1;
 
@@ -69,13 +69,13 @@ export default async function TodayPage() {
       </Link>
 
       <section className="card space-y-2">
-        <h2>Остатки по цветам</h2>
-        <p className="text-sm text-muted">Свободно, в штуках. Нажмите на цвет — откроются сорта.</p>
+        <h2>Остатки по сортам</h2>
+        <p className="text-sm text-muted">Свободно, в штуках. Нажмите на группу — откроются сорта.</p>
         <div className="divide-y divide-line text-sm">
-          {[...byColor].map(([color, rows]) => (
-            <details key={color}>
+          {[...byLine].map(([line, rows]) => (
+            <details key={line}>
               <summary className="flex cursor-pointer items-baseline justify-between gap-2 py-2">
-                <span className="font-medium capitalize">{COLORS[color as Color] ?? "без цвета"}</span>
+                <span className="font-medium">{line}</span>
                 <span className={`font-semibold tabular-nums ${rows.some(low) ? "text-up" : ""}`}>{num(rows.reduce((a, r) => a + Math.max(0, r.available), 0))} шт</span>
               </summary>
               <table className="mb-2 w-full">
@@ -84,7 +84,7 @@ export default async function TodayPage() {
                     <tr key={r.product.id}>
                       <td className="py-1.5 pl-4">
                         {r.product.name}
-                        {r.product.varieties && <span className="block text-xs text-muted">{r.product.varieties}</span>}
+                        {r.product.varieties && r.product.varieties !== r.product.name && <span className="block text-xs text-muted">{r.product.varieties}</span>}
                       </td>
                       <td className={`py-1.5 text-right tabular-nums ${low(r) ? "text-up" : ""}`}>{num(Math.max(0, r.available))} шт</td>
                     </tr>

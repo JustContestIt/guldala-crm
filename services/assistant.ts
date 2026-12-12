@@ -21,7 +21,7 @@ import { currentSeason, productOpts, seasonRules, tulips, type Season } from "./
 import { sendDraft, type Inbound } from "./messages";
 import { markPayReady, paidSql, setPrepaymentPct } from "./orders";
 import { createPrefill, createSiteOrder, seasonCurrent } from "./public";
-import { readState, saveState } from "./settings";
+import { COLORS, readState, saveState, type Color } from "./settings";
 
 const SETTLE_MS = 5_000; // clients send two or three messages in a row: one answer to all of them
 const MAX_STEPS = 6;
@@ -39,8 +39,8 @@ const object = (properties: Record<string, unknown>) => ({ type: "object", prope
 const nullable = (type: string, description: string) => ({ type: [type, "null"], description });
 const ITEMS = {
   type: "array",
-  description: "Состав: color — точное название товара из stock_and_prices (цвет или отдельный сорт), packs — пачек",
-  items: object({ color: { type: "string" }, packs: { type: "integer" } }),
+  description: "Состав: product — точное название товара из stock_and_prices (обычно сорт), packs — пачек",
+  items: object({ product: { type: "string" }, packs: { type: "integer" } }),
 };
 const PCT = { type: "integer", description: "% предоплаты: от 40 до 100, шаг 10" };
 
@@ -48,7 +48,7 @@ const TOOLS: Tool[] = [
   {
     name: "stock_and_prices",
     description:
-      "Наличие по товарам словами (много / мало / нет): товар — цвет или отдельный сорт, varieties — его сорта. Цена за штуку на сегодня при предоплате 40, 60, 80 и 100 %.",
+      "Наличие по товарам словами (много / мало / нет): product — товар (обычно сорт), color и type — его цвет и тип, varieties — его сорта, если их несколько. Цена за штуку на сегодня при предоплате 40, 60, 80 и 100 %.",
     parameters: object({}),
   },
   {
@@ -100,14 +100,14 @@ const TOOLS: Tool[] = [
 
 const norm = (s: string) => s.toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
 
-// The model names colors as stock_and_prices lists them; unknown names come back as problems
+// The model names products as stock_and_prices lists them; unknown names come back as problems
 function lines(v: unknown, products: ProductOpt[]) {
   const unknown: string[] = [];
   const out = (Array.isArray(v) ? v : []).flatMap((i) => {
-    const color = str(obj(i).color, 100);
-    const p = products.find((x) => norm(x.name) === norm(color));
+    const name = str(obj(i).product, 100);
+    const p = products.find((x) => norm(x.name) === norm(name));
     if (p) return [{ key: p.id, packs: num(obj(i).packs) }];
-    unknown.push(`Нет цвета «${color}». Есть: ${products.map((x) => x.name).join(", ")}`);
+    unknown.push(`Нет товара «${name}». Есть: ${products.map((x) => x.name).join(", ")}`);
     return [];
   });
   return { lines: out, unknown };
@@ -131,8 +131,12 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
     const until = sc.priceGrid.map((g) => g.periodEnd).filter((e) => e >= today).sort()[0] ?? null; // today's period
     return {
       saleOpen: sc.season.saleOpen,
-      // a variety may be its own product (12.12.2026): its names let the bot find the one a client asks for
-      colors: sc.stock.map((x) => ({ color: names.get(x.productId), ...(x.varieties.length ? { varieties: x.varieties } : {}), stock: WORD[x.status as keyof typeof WORD] })),
+      // a product is a variety called by its name (12.12.2026): color and type say where it belongs
+      products: sc.stock.map((x) => {
+        const product = names.get(x.productId) ?? "";
+        const varieties = x.varieties.some((v) => v !== product) ? { varieties: x.varieties } : {};
+        return { product, color: COLORS[x.color as Color] ?? x.color, type: x.type === "double" ? "махровый" : "классический", ...varieties, stock: WORD[x.status as keyof typeof WORD] };
+      }),
       // the classic's price by the whole order's size (27.11.2026); a double has its own, fixed (09.12.2026)
       pricePerStemToday: sc.priceGrid.filter((g) => g.periodEnd === until).map((g) => ({ fromStems: g.minStems, price: g.pricePerStem })),
       doublePricePerStem: sc.season.doublePrice || null,
@@ -149,7 +153,7 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
     const s = c.season;
     const q = computeQuote({ lines: l.lines, products, rules: await seasonRules(s.id), settings: s.settings, today: almatyDay(new Date()), pct, date, pickupFrom: s.pickupFrom, pickupTo: s.pickupTo });
     return {
-      lines: q.priced.lines.map((x) => ({ color: x.name, packs: x.qtyPacks, stems: x.qtyStems, pricePerStem: x.unitPrice, sum: x.lineTotal })),
+      lines: q.priced.lines.map((x) => ({ product: x.name, packs: x.qtyPacks, stems: x.qtyStems, pricePerStem: x.unitPrice, sum: x.lineTotal })),
       total: q.total,
       prepaymentPct: pct,
       prepayment: q.prepayment,

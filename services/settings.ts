@@ -129,6 +129,11 @@ export async function saveGrid(seasonId: string, rows: GridRule[]): Promise<Res>
 // cream is its own line and lilac, violet and purple are one «пурпурный» (the client's list of 09.12.2026)
 export const COLORS = { red: "красный", white: "белый", cream: "сливочный", pink: "розовый", yellow: "жёлтый", purple: "пурпурный", orange: "оранжевый" } as const;
 export type Color = keyof typeof COLORS;
+// «Красные классические»: how the Склад and «Сегодня» group products, a variety each (Nikita 12.12.2026)
+export const lineLabel = (color: string | null, type: string | null) => {
+  const c = color && color in COLORS ? COLORS[color as Color].replace(/ый$/, "ые") : "без цвета";
+  return `${c[0].toUpperCase()}${c.slice(1)} ${type === "double" ? "махровые" : "классические"}`;
+};
 
 export type ProductFields = { name: string; tulipType: TulipType; color: Color; varieties: string; isActive: boolean; sortOrder: number };
 

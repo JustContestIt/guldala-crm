@@ -15,7 +15,7 @@ import { slugOf, varietyNames } from "@/lib/slug";
 import { currentSeason, holds, stockTable, tulips, type Product, type Season } from "@/services/catalog";
 import { expireHolds } from "@/services/orders";
 import { listPhotos, MAX_PHOTOS } from "@/services/photos";
-import { COLORS } from "@/services/settings";
+import { COLORS, lineLabel } from "@/services/settings";
 import { deletePhotoAction, deleteProductAction, packSizeAction, saveProductAction, uploadPhotoAction } from "../actions";
 
 export const metadata: Metadata = { title: "Склад" };
@@ -44,7 +44,7 @@ function ProductForm({ p, s, season, next }: { p?: Product; s: Stock; season: Se
     <ActionForm action={saveProductAction} className="grid grid-cols-2 gap-3">
       {p && <input type="hidden" name="id" value={p.id} />}
       <Field label="Название" className="col-span-2">
-        <input name="name" className="input" defaultValue={p?.name} placeholder="Жёлтый классический Novi Sun" required />
+        <input name="name" className="input" defaultValue={p?.name} placeholder="Novi Sun" required />
       </Field>
       <Field label="Тип">
         <select name="tulipType" className="input" defaultValue={p?.tulipType ?? "classic"}>
@@ -65,10 +65,10 @@ function ProductForm({ p, s, season, next }: { p?: Product; s: Stock; season: Se
         </select>
       </Field>
       <Field label="Сорта внутри" className="col-span-2">
-        <input name="varieties" className="input" defaultValue={p?.varieties ?? ""} placeholder="Cadenza, Monte Carlo" />
+        <input name="varieties" className="input" defaultValue={p?.varieties ?? ""} placeholder={p ? "Novi Sun" : "пусто — как в названии"} />
         <span className="mt-1 block text-xs font-normal text-muted">
-          Сорт этого товара или несколько через запятую — тогда у них общее количество. Выносите сорт в отдельный товар — уберите его из «Сорта
-          внутри» прежнего товара и уменьшите там количество. Новое название сразу появится на сайте в этом цвете, его можно заказать.{" "}
+          По этим названиям сайт находит товар сорта. Обычно — одно, как в названии товара; несколько через запятую — у них общее количество.
+          Новое название сразу появится на сайте в этом цвете, его можно заказать.{" "}
           {photosOn() ? "После сохранения ниже добавьте его фото." : "Фото и описание к нему добавляет разработчик."}
         </span>
       </Field>
@@ -140,6 +140,63 @@ function VarietyPhotos({ p, photos }: { p: Product; photos: Record<string, strin
         );
       })}
     </section>
+  );
+}
+
+const freeOf = (s: Stock) => (s.planned === null ? "количество не задано" : `свободно ${num(Math.max(0, s.available))} из ${pcs(total(s))}`);
+
+// A variety in its group: a tap opens what it is, who holds it, and the form (Nikita 12.12.2026)
+function ProductItem({ p, s, hs, season, next, photos }: { p: Product; s: Stock; hs: Hold[]; season: Season | null; next: number; photos: Record<string, string[]> }) {
+  return (
+    <details className="py-1">
+      <summary className="flex cursor-pointer flex-wrap items-baseline justify-between gap-x-3 py-1.5">
+        <span className="font-medium">
+          {p.name}
+          {p.varieties && p.varieties !== p.name && <span className="block text-xs font-normal text-muted">{p.varieties}</span>}
+        </span>
+        {season && <span className={`text-sm tabular-nums ${s.planned === null ? "text-warn" : "text-muted"}`}>{freeOf(s)}</span>}
+      </summary>
+      <div className="mb-2 mt-2 space-y-3">
+        {season && s.planned !== null && (
+          // review 09.11.2026, К6: «сколько всего, сколько в заказе, у кого в заказе»; in flowers since 12.12.2026
+          <dl className="grid grid-cols-3 gap-2 text-center text-sm sm:grid-cols-5">
+            {(
+              [
+                ["Всего", total(s)],
+                ["В брони", stemsOf(hs, ["confirmed"])],
+                ["Оплачено", stemsOf(hs, ["prepaid", "ready"])],
+                ["Выдано", s.issued],
+                ["Свободно", Math.max(0, s.available)],
+              ] as const
+            ).map(([k, v]) => (
+              <div key={k} className="rounded-xl bg-surface px-2 py-1.5">
+                <dt className="text-xs text-muted">{k}</dt>
+                <dd className="text-lg font-bold tabular-nums">{num(v)}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {hs.length > 0 && (
+          <div>
+            <p className="text-sm font-semibold">
+              У кого в заказах ·{" "}
+              <Link href={`/settings/products?tab=holds#p-${p.id}`} className="font-normal text-accent underline">
+                все брони
+              </Link>
+            </p>
+            <HoldList hs={hs} />
+          </div>
+        )}
+        <ProductForm p={p} s={s} season={season} next={next} />
+        {photosOn() && <VarietyPhotos p={p} photos={photos} />}
+        <ActionForm action={deleteProductAction}>
+          <input type="hidden" name="id" value={p.id} />
+          <Submit className="w-full text-up" confirm={`Удалить «${p.name}» насовсем? Вернуть его будет нельзя.`}>
+            Удалить товар
+          </Submit>
+        </ActionForm>
+      </div>
+    </details>
   );
 }
 
@@ -229,9 +286,9 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
       ) : (
         <>
           <p className="text-sm text-muted">
-            Товар — сорт со своим количеством, например «Жёлтый классический Novi Sun», или несколько сортов одного цвета с общим количеством. В одном
-            цвете может быть сколько угодно товаров. Сайт показывает сорта в выбранном цвете, заказ берёт штуки с товара своего сорта. Цена — по сетке
-            сезона для типа. Нажмите на товар, чтобы увидеть, у кого он в заказах, изменить его или количество.
+            Товар — сорт со своим количеством, например «Novi Sun». Сорта собраны по цвету и типу: нажмите на группу, потом на сорт — увидите, у кого
+            он в заказах, и сможете изменить его, цвет, тип или количество. Сайт показывает сорт в его цвете, заказ берёт штуки с этого товара. Цена —
+            по сетке сезона для типа.
           </p>
 
           {season && (
@@ -256,57 +313,27 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
             </div>
           </details>
 
-          {rows.map(({ product: p, ...s }) => {
-            const hs = held.filter((h) => h.productId === p.id);
+          {/* color × type groups in the list's order, then what is off sale apart (Nikita 12.12.2026) */}
+          {[
+            ...Map.groupBy(
+              rows.filter((r) => r.product.isActive),
+              (r) => lineLabel(r.product.color, r.product.tulipType),
+            ),
+            ...(rows.some((r) => !r.product.isActive) ? [["Не в продаже", rows.filter((r) => !r.product.isActive)] as const] : []),
+          ].map(([label, group]) => {
+            const sum = group.reduce((a, r) => ({ free: a.free + Math.max(0, r.available), all: a.all + total(r) }), { free: 0, all: 0 });
             return (
-              <details key={p.id} className="card">
-                <summary className="flex flex-wrap items-baseline justify-between gap-x-3">
-                  <span className={`font-medium ${p.isActive ? "" : "text-muted line-through"}`}>{p.name}</span>
-                  {season && (
-                    <span className={`text-sm tabular-nums ${s.planned === null ? "text-warn" : "text-muted"}`}>
-                      {s.planned === null ? "количество не задано" : `свободно ${num(Math.max(0, s.available))} из ${pcs(total(s))}`}
-                    </span>
-                  )}
+              <details key={label} className="card">
+                <summary className="flex cursor-pointer flex-wrap items-baseline justify-between gap-x-3">
+                  <span className="font-semibold">
+                    {label} <span className="font-normal text-muted">· {group.length}</span>
+                  </span>
+                  {season && <span className="text-sm text-muted tabular-nums">{`свободно ${num(sum.free)} из ${pcs(sum.all)}`}</span>}
                 </summary>
-                <div className="mt-3 space-y-3">
-                  {season && s.planned !== null && (
-                    // review 09.11.2026, К6: «сколько всего, сколько в заказе, у кого в заказе»; in flowers since 12.12.2026
-                    <dl className="grid grid-cols-3 gap-2 text-center text-sm sm:grid-cols-5">
-                      {(
-                        [
-                          ["Всего", total(s)],
-                          ["В брони", stemsOf(hs, ["confirmed"])],
-                          ["Оплачено", stemsOf(hs, ["prepaid", "ready"])],
-                          ["Выдано", s.issued],
-                          ["Свободно", Math.max(0, s.available)],
-                        ] as const
-                      ).map(([k, v]) => (
-                        <div key={k} className="rounded-xl bg-surface px-2 py-1.5">
-                          <dt className="text-xs text-muted">{k}</dt>
-                          <dd className="text-lg font-bold tabular-nums">{num(v)}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                  )}
-                  {hs.length > 0 && (
-                    <div>
-                      <p className="text-sm font-semibold">
-                        У кого в заказах ·{" "}
-                        <Link href={`/settings/products?tab=holds#p-${p.id}`} className="font-normal text-accent underline">
-                          все брони
-                        </Link>
-                      </p>
-                      <HoldList hs={hs} />
-                    </div>
-                  )}
-                  <ProductForm p={p} s={s} season={season} next={next} />
-                  {photosOn() && <VarietyPhotos p={p} photos={photos} />}
-                  <ActionForm action={deleteProductAction}>
-                    <input type="hidden" name="id" value={p.id} />
-                    <Submit className="w-full text-up" confirm={`Удалить «${p.name}» насовсем? Вернуть его будет нельзя.`}>
-                      Удалить товар
-                    </Submit>
-                  </ActionForm>
+                <div className="mt-2 divide-y divide-line border-t border-line">
+                  {group.map(({ product: p, ...s }) => (
+                    <ProductItem key={p.id} p={p} s={s} hs={held.filter((h) => h.productId === p.id)} season={season} next={next} photos={photos} />
+                  ))}
                 </div>
               </details>
             );

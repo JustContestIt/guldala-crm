@@ -9,7 +9,7 @@ import { db, pg } from "@/db";
 import * as s from "@/db/schema";
 import { availableStems, type TulipType } from "@/lib/calc";
 import { currentSeason, stockInput } from "@/services/catalog";
-import { COLORS, saveProduct, setStockTotal, type Color } from "@/services/settings";
+import { saveProduct, setStockTotal, type Color } from "@/services/settings";
 
 const DRY = process.argv.includes("--dry");
 const REASON = "Склад по сортам, список заказчика от 09.12.2026";
@@ -50,7 +50,6 @@ const must = <T extends { ok: boolean }>(r: T, what: string) => {
   if (!r.ok) throw new Error(`${what}: ${JSON.stringify(r)}`);
   return r as Extract<T, { ok: true }>;
 };
-const cap = (x: string) => x[0].toUpperCase() + x.slice(1);
 const namesOf = (p: { varieties: string | null }) => (p.varieties ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 
 async function main() {
@@ -74,7 +73,7 @@ async function main() {
     // its product: one holding this variety alone (a color line with one variety, or one the client made)
     const p = all.find((x) => x.color === color && x.tulipType === type && namesOf(x).length === 1 && namesOf(x)[0] === variety && !used.has(x.id));
     if (p) used.add(p.id);
-    const name = `${cap(COLORS[color])} ${type === "classic" ? "классический" : "махровый"} ${variety}`;
+    const name = variety; // by the variety alone; the Склад groups by color and type (Nikita 12.12.2026)
     let id = p?.id;
     if (!DRY) {
       id = must(await saveProduct(p?.id ?? null, { name, tulipType: type, color, varieties: variety, isActive: true, sortOrder: i + 1 }), name).id;

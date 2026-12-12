@@ -32,7 +32,7 @@ function script(...steps: Step[]) {
 }
 
 const order = (extra: object = {}) => ({
-  items: [{ color: "Розовый классический", packs: 4 }],
+  items: [{ product: "Розовый классический", packs: 4 }],
   prepaymentPct: 40,
   pickupDate: "2027-03-06",
   pickupTime: "10:00",
@@ -168,11 +168,11 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     const m = script([{ name: "stock_and_prices", args: {} }], "Красных много.");
     await say("сколько красных?", m.model);
     const [out] = m.outputs(1);
-    expect(out.colors).toEqual([
-      { color: "Красный классический", stock: "много" },
-      { color: "Розовый классический", stock: "много" },
+    expect(out.products).toEqual([
+      { product: "Красный классический", color: "красный", type: "классический", stock: "много" },
+      { product: "Розовый классический", color: "розовый", type: "классический", stock: "много" },
     ]);
-    expect(JSON.stringify(out.colors)).not.toMatch(/\d/);
+    expect(JSON.stringify(out.products)).not.toMatch(/\d/);
     expect(m.asked[0]).toMatchObject({ model: "test-model", effort: "" }); // what «Настройки → Ассистент» saved
     expect(out).toMatchObject({
       pricePerStemToday: [

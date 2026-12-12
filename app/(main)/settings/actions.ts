@@ -93,11 +93,13 @@ export async function deleteProductAction(_: FormState, fd: FormData): Promise<F
 
 export async function saveProductAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireOwner();
-  const r = await svc.saveProduct(uuid(fd, "id"), {
+  const id = uuid(fd, "id");
+  const r = await svc.saveProduct(id, {
     name: str(fd, "name", 100),
     tulipType: oneOf(fd, "tulipType", TYPES, "classic"),
     color: oneOf(fd, "color", Object.keys(svc.COLORS) as svc.Color[], "red"),
-    varieties: str(fd, "varieties", 500),
+    // a new product is a variety by its name unless told otherwise (Nikita 12.12.2026)
+    varieties: str(fd, "varieties", 500) || (id ? "" : str(fd, "name", 100)),
     isActive: fd.get("isActive") === "on",
     sortOrder: int(fd, "sortOrder"),
   });
