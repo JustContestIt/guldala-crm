@@ -7,10 +7,11 @@ import { requireOwner } from "@/lib/auth";
 import { oneOf, str, type FormState } from "@/lib/form";
 import { runBroadcast, startBroadcast, stopBroadcast } from "@/services/broadcast";
 import { CLIENT_TYPES, createClient, importClients, type ClientType } from "@/services/clients";
+import { logged } from "@/services/journal";
 
 const IDS = /^[0-9a-f-]{36}$/i;
 
-export async function createClientAction(_: FormState, fd: FormData): Promise<FormState> {
+export const createClientAction = logged("Новый клиент", async (_: FormState, fd: FormData): Promise<FormState> => {
   await requireOwner();
   const r = await createClient({
     phone: str(fd, "phone", 30),
@@ -21,10 +22,10 @@ export async function createClientAction(_: FormState, fd: FormData): Promise<Fo
   });
   if (r.ok) redirect(`/clients/${r.id}`);
   return { error: r.error };
-}
+});
 
 // A pasted list or a .csv / .txt file; both at once are joined
-export async function importClientsAction(_: FormState, fd: FormData): Promise<FormState> {
+export const importClientsAction = logged("Импорт клиентов", async (_: FormState, fd: FormData): Promise<FormState> => {
   await requireOwner();
   const file = fd.get("file");
   const fromFile = file instanceof File && file.size ? (await file.text()).slice(0, 500_000) : "";
@@ -32,19 +33,19 @@ export async function importClientsAction(_: FormState, fd: FormData): Promise<F
   if (!r.ok) return { error: r.error };
   refresh();
   return { ok: `Добавлено ${r.added}, дополнено ${r.updated}, уже были ${r.same}${r.skipped ? `, строк без телефона ${r.skipped}` : ""}` };
-}
+});
 
-export async function broadcastAction(_: FormState, fd: FormData): Promise<FormState> {
+export const broadcastAction = logged("Рассылка", async (_: FormState, fd: FormData): Promise<FormState> => {
   await requireOwner();
   const ids = fd.getAll("ids").map(String).filter((x) => IDS.test(x));
   const r = await startBroadcast(str(fd, "text", 2000), ids);
   if (!r.ok) return { error: r.error };
   after(() => runBroadcast(r.key)); // goes on after the answer, one message at a time
   redirect("/clients/broadcast?started=1");
-}
+});
 
 // «Остановить» drops what is still queued; «Продолжить» picks up a broadcast a restart cut off
-export async function broadcastControlAction(_: FormState, fd: FormData): Promise<FormState> {
+export const broadcastControlAction = logged("Рассылка: остановить или продолжить", async (_: FormState, fd: FormData): Promise<FormState> => {
   await requireOwner();
   const key = str(fd, "key", 60);
   if (fd.get("op") === "resume") {
@@ -55,4 +56,4 @@ export async function broadcastControlAction(_: FormState, fd: FormData): Promis
   if (!r.ok) return { error: r.error };
   refresh();
   return { ok: `Остановлено, не отправлено: ${r.removed}` };
-}
+});

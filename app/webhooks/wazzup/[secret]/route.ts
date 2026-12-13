@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { after, NextResponse } from "next/server";
 import { handleWebhook } from "@/integrations/wazzup";
 import { replyTo } from "@/services/assistant";
+import { record } from "@/services/journal";
 import { receiveWebhook } from "@/services/messages";
 
 const hash = (s: string) => createHash("sha256").update(s).digest();
@@ -19,6 +20,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ secret:
         await Promise.all(fresh.map((m) => replyTo(m)));
       } catch (e) {
         console.error("[wazzup] webhook failed:", e);
+        const err = e instanceof Error ? e : new Error(String(e));
+        await record({ source: "wazzup", action: "Входящее из WhatsApp", details: { stack: err.stack?.slice(0, 2000) ?? "" }, ok: false, result: err.message });
       }
     });
   return NextResponse.json({ ok: true });

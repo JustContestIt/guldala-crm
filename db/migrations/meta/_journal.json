@@ -71,6 +71,13 @@
       "when": 1796925867097,
       "tag": "0009_pay_ready",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797176459284,
+      "tag": "0010_journal",
+      "breakpoints": true
     }
   ]
 }

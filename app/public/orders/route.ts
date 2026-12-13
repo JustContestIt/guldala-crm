@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { createSiteOrder } from "@/services/public";
 import { body, num, obj, refuse, str, TOO_MANY, tooMany } from "../lib";
+import { loggedRoute } from "@/services/journal";
 
-export async function POST(req: Request) {
+export const POST = loggedRoute("Заказ с сайта", async (req: Request) => {
   const b = await body(req);
   const client = obj(b.client);
   const phone = str(client.phone, 30);
@@ -21,4 +22,4 @@ export async function POST(req: Request) {
     prefillToken: str(b.prefillToken, 40),
   });
   return r.ok ? NextResponse.json(r) : refuse(r.error);
-}
+});

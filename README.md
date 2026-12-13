@@ -36,6 +36,7 @@ npm run user:create -- tatiana "Татьяна"   # создать пользо�
 | `services/messages.ts` | Переписка: отправка (`messages` + событие в журнал заказа), черновики бота, приём вебхука Wazzup (входящие, эхо, статусы, состояние канала), «написали, но заказа нет» |
 | `app/webhooks/wazzup/[secret]/` | Вебхук Wazzup: без сессии, секрет в пути (`proxy.ts`); 200 сразу, запись и ассистент — после ответа (`after()`) |
 | `services/assistant.ts`, `assistant/*.md` | ИИ-ассистент (спека §19): опросник, инструменты поверх сервисов CRM, черновик или автоответ; правила — `restrictions.md`, база знаний — `knowledge.md` |
+| `services/journal.ts` | «Настройки → Журнал»: строка в `journal` на каждый server action (`logged(...)` вокруг каждого экспорта в `actions.ts`), вход, запрос сайта (`loggedRoute(...)` вокруг POST в `app/public/`), ошибку сервера (`onRequestError` в `instrumentation.ts`), сбой вебхука Wazzup и таймера. Ключи и пароли не пишутся. Новый server action — тоже через `logged` |
 | `services/public.ts`, `app/public/` | API сайта (`../site/docs/crm-contract.md`): сезон с живыми остатками, заказ с сайта, заказ по токену, prefill, лиды Botanica. Вход только с `X-Public-Secret` (`proxy.ts`), лимит заявок — `lib/ratelimit.ts` |
 | `integrations/` | `MessagingProvider`: Wazzup (если задан `WAZZUP_API_TOKEN`) или фейк; `WAZZUP_TEST_PHONES` — белый список на время тестов. `openai.ts` — единственный вызов модели OpenAI |
 | `db/schema.ts`, `db/migrations/` | Модель данных §6 (таблицы этапов 0–2) |

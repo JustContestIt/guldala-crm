@@ -5,6 +5,7 @@ import {
   boolean,
   check,
   date,
+  index,
   integer,
   jsonb,
   pgEnum,
@@ -313,6 +314,24 @@ export const assistantRuns = pgTable("assistant_runs", {
   ms: integer().notNull(),
   createdAt: createdAt(),
 });
+
+// «Настройки → Журнал» (Nikita 13.12.2026): every CRM action, login, site request, server error and background failure,
+// one line each, so whatever goes wrong can be traced; orders, chats and bot runs keep their own journals as before
+export const journal = pgTable(
+  "journal",
+  {
+    id: id(),
+    source: text().notNull(), // crm | login | site | wazzup | timer | error
+    actorId: uuid().references(() => users.id), // who in the CRM; empty for the site, Wazzup and the server
+    action: text().notNull(), // what, in words: «Статус заказа», «Заказ с сайта»
+    details: jsonb().$type<Record<string, unknown>>().notNull().default({}), // with what: the form or request, secrets hidden
+    ok: boolean().notNull(),
+    result: text().notNull().default(""), // the answer shown, the error, or where it led
+    ms: integer(),
+    createdAt: createdAt(),
+  },
+  (t) => [index().on(t.createdAt)],
+);
 
 // Small facts kept between requests: the WhatsApp channel state and the last webhook time (stage E)
 export const appState = pgTable("app_state", {

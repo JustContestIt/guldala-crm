@@ -38,6 +38,11 @@ export default async function MorePage() {
                 Ключи
               </Link>
             </li>
+            <li>
+              <Link href="/settings/journal" className="block px-4 py-3 font-medium">
+                Журнал
+              </Link>
+            </li>
           </>
         )}
       </ul>

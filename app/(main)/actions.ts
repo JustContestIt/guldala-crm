@@ -12,6 +12,7 @@ import { STATUS_LABEL } from "@/lib/status";
 import { sendConfirmation } from "@/services/confirmations";
 import * as o from "@/services/orders";
 import { createPrefill } from "@/services/public";
+import { logged } from "@/services/journal";
 
 const actorOf = (u: User): o.Actor => ({ id: u.id, role: u.role });
 const reply = (r: { ok: boolean; error?: string }, ok: string): FormState => (r.ok ? (refresh(), { ok }) : { error: r.error });
@@ -33,7 +34,7 @@ const parseLines = (s: string) =>
     .filter((l) => /^[0-9a-f-]{36}$/i.test(l.productId));
 
 // «Вручную»: the button pressed says how the order starts (review 09.11.2026, К28); no button, no order
-export async function createOrderAction(_: FormState, fd: FormData): Promise<FormState> {
+export const createOrderAction = logged("Заказ вручную", async (_: FormState, fd: FormData): Promise<FormState> => {
   const user = await requireUser();
   const start = str(fd, "start");
   if (start !== "hold" && start !== "invoice" && start !== "paid") return { error: "Выберите: бронь, наличные или счёт Kaspi" };
@@ -59,25 +60,25 @@ export async function createOrderAction(_: FormState, fd: FormData): Promise<For
   );
   if (!r.ok) return { error: r.error };
   redirect(`/quote?order=${r.id}`); // the confirmation by fact is written from the saved order (К31)
-}
+});
 
-export async function pctAction(_: FormState, fd: FormData): Promise<FormState> {
+export const pctAction = logged("Процент предоплаты", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "id");
   return id ? reply(await o.setPrepaymentPct(id, int(fd, "pct"), actor), "Процент предоплаты изменён, цена пересчитана") : noOrder;
-}
+});
 
 // «Отправить ещё раз»: the confirmation letter to the client's e-mail (review 09.11.2026, К23)
-export async function mailAction(_: FormState, fd: FormData): Promise<FormState> {
+export const mailAction = logged("Письмо клиенту", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "id");
   if (!id) return noOrder;
   const r = await sendConfirmation(id, actor);
   return reply(r, r.ok ? `Письмо отправлено на ${r.to}` : "");
-}
+});
 
 // One order-id action: confirm, resume, ready
-export async function statusAction(_: FormState, fd: FormData): Promise<FormState> {
+export const statusAction = logged("Статус заказа", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "id");
   if (!id) return noOrder;
@@ -87,25 +88,25 @@ export async function statusAction(_: FormState, fd: FormData): Promise<FormStat
     await fn(id, actor),
     { confirm: "Заказ подтверждён и перемещён в «Бронь»", resume: "Бронь возобновлена, заказ перемещён в «Бронь»", ready: "Заказ собран и перемещён в «На выдачу»" }[op],
   );
-}
+});
 
-export async function cancelAction(_: FormState, fd: FormData): Promise<FormState> {
+export const cancelAction = logged("Отмена заказа", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "id");
   return id ? reply(await o.cancelOrder(id, str(fd, "reason", 300), actor), `Заказ отменён: ${CLOSED}`) : noOrder;
-}
+});
 
 // datetime-local comes without a zone; Kazakhstan is UTC+5 all year
-export async function extendHoldAction(_: FormState, fd: FormData): Promise<FormState> {
+export const extendHoldAction = logged("Продление брони", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "id");
   const v = str(fd, "until", 20);
   if (!id) return noOrder;
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)) return { error: "Укажите новый срок" };
   return reply(await o.extendHold(id, new Date(`${v}:00+05:00`), actor), "Бронь продлена");
-}
+});
 
-export async function paymentAction(_: FormState, fd: FormData): Promise<FormState> {
+export const paymentAction = logged("Оплата или счёт", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "id");
   if (!id) return noOrder;
@@ -118,9 +119,9 @@ export async function paymentAction(_: FormState, fd: FormData): Promise<FormSta
   );
   if (!paid) return reply(r, r.ok && r.invoiced ? "Счёт записан: ждём оплату, клиенту ушло сообщение в WhatsApp" : "Счёт записан, ожидается оплата");
   return reply(r, `Оплата записана${r.ok ? movedIf(before, await o.orderStatus(id)) : ""}`);
-}
+});
 
-export async function invoiceAction(_: FormState, fd: FormData): Promise<FormState> {
+export const invoiceAction = logged("Счёт Kaspi: оплачен или отменён", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "paymentId");
   if (!id) return { error: "Счёт не найден" };
@@ -129,10 +130,10 @@ export async function invoiceAction(_: FormState, fd: FormData): Promise<FormSta
   const before = orderId && (await o.orderStatus(orderId));
   const r = await o.markInvoicePaid(id, actor);
   return reply(r, `Счёт оплачен${r.ok && orderId ? movedIf(before || undefined, await o.orderStatus(orderId)) : ""}`);
-}
+});
 
 // Full issue, or partial with packs:<itemId> fields (blank = 0) from the «Выдача» screen
-export async function issueAction(_: FormState, fd: FormData): Promise<FormState> {
+export const issueAction = logged("Выдача", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "id");
   if (!id) return noOrder;
@@ -141,25 +142,25 @@ export async function issueAction(_: FormState, fd: FormData): Promise<FormState
     ? Object.fromEntries([...fd.keys()].filter((k) => k.startsWith("packs:")).map((k) => [k.slice(6), str(fd, k) ? int(fd, k) : 0]))
     : undefined;
   return reply(await o.issueOrder(id, method, actor, packs), packs ? "Выдача записана" : "Заказ выдан и перемещён в «Выдан»");
-}
+});
 
-export async function noShowAction(_: FormState, fd: FormData): Promise<FormState> {
+export const noShowAction = logged("Не приехал за заказом", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "id");
   const d = day(fd, "day");
   if (!id || !d) return noOrder;
   // review 09.11.2026, К20: the client didn't come — cancelled, the flowers go back on sale, a paid prepayment stays as compensation
   return reply(await o.cancelOrder(id, `Не приехал за заказом ${dm(d)}`, actor), `Заказ отменён, цветы вернулись на склад: ${CLOSED}`);
-}
+});
 
-export async function discountAction(_: FormState, fd: FormData): Promise<FormState> {
+export const discountAction = logged("Скидка на заказ", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "id");
   return id ? reply(await o.setDiscount(id, int(fd, "amount"), str(fd, "reason", 300), actor), "Скидка сохранена") : noOrder;
-}
+});
 
 // Existing lines arrive as qty:<itemId>, additions as parallel addProduct / addPacks lists
-export async function editItemsAction(_: FormState, fd: FormData): Promise<FormState> {
+export const editItemsAction = logged("Состав заказа", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "id");
   if (!id) return noOrder;
@@ -173,24 +174,24 @@ export async function editItemsAction(_: FormState, fd: FormData): Promise<FormS
     .filter((a) => /^[0-9a-f-]{36}$/i.test(a.productId) && a.qtyPacks);
   if (added.some((a) => !Number.isInteger(a.qtyPacks) || a.qtyPacks < 0)) return { error: "Количество — целое число пачек" };
   return reply(await o.editItems(id, { existing, added }, actor), "Состав изменён");
-}
+});
 
-export async function substituteAction(_: FormState, fd: FormData): Promise<FormState> {
+export const substituteAction = logged("Замена в заказе", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const itemId = uuid(fd, "itemId");
   if (!itemId) return { error: "Строка не найдена" };
   return reply(await o.substituteItem(itemId, uuid(fd, "substituteId"), str(fd, "note", 300), actor), "Замена сохранена");
-}
+});
 
-export async function commentAction(_: FormState, fd: FormData): Promise<FormState> {
+export const commentAction = logged("Комментарий к заказу", async (_: FormState, fd: FormData): Promise<FormState> => {
   await requireUser();
   const id = uuid(fd, "id");
   if (!id) return noOrder;
   await o.setInternalComment(id, str(fd, "comment", 2000));
   return (refresh(), { ok: "Сохранено" });
-}
+});
 
-export async function clientAction(_: FormState, fd: FormData): Promise<FormState> {
+export const clientAction = logged("Карточка клиента", async (_: FormState, fd: FormData): Promise<FormState> => {
   await requireUser();
   const id = uuid(fd, "id");
   if (!id) return { error: "Клиент не найден" };
@@ -202,15 +203,15 @@ export async function clientAction(_: FormState, fd: FormData): Promise<FormStat
     notes: str(fd, "notes", 2000),
   });
   return reply(r, "Сохранено");
-}
+});
 
 // «Ссылка для заказа» in the Composer: the site form with this client's contacts filled in
-export async function prefillLinkAction(phone: string) {
+export const prefillLinkAction = logged("Ссылка для заказа", async (phone: string) => {
   await requireUser();
   return createPrefill(phone);
-}
+});
 
-export async function sendAction(_: FormState, fd: FormData): Promise<FormState> {
+export const sendAction = logged("Сообщение в WhatsApp", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const r = await sendMessage(
     { phone: str(fd, "phone", 30), text: str(fd, "text", 4000), templateKey: str(fd, "templateKey", 40), orderId: uuid(fd, "orderId") },
@@ -219,10 +220,10 @@ export async function sendAction(_: FormState, fd: FormData): Promise<FormState>
   if (!r.ok) return { error: r.error };
   refresh();
   return { ok: messaging().name === "fake" ? "Тестовый режим: Wazzup не подключён, сообщение только записано в журнал" : "Отправлено" };
-}
+});
 
 // The assistant's draft in the client card: «Отправить» (as corrected in the field) or «Удалить» (spec §19)
-export async function draftAction(_: FormState, fd: FormData): Promise<FormState> {
+export const draftAction = logged("Черновик бота", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "id");
   if (!id) return { error: "Черновик не найден" };
@@ -231,14 +232,14 @@ export async function draftAction(_: FormState, fd: FormData): Promise<FormState
   refresh(); // a failed send shows in the dialog as «не отправлено»
   if (!r.ok) return { error: r.error };
   return { ok: messaging().name === "fake" ? "Тестовый режим: Wazzup не подключён, сообщение только записано" : "Отправлено" };
-}
+});
 
 // «Бот молчит / включить» for one chat
-export async function muteAction(_: FormState, fd: FormData): Promise<FormState> {
+export const muteAction = logged("Бот в чате: молчит или отвечает", async (_: FormState, fd: FormData): Promise<FormState> => {
   await requireUser();
   const id = uuid(fd, "conversationId");
   if (!id) return { error: "Переписка не найдена" };
   const muted = fd.get("muted") === "1";
   await setAssistantMuted(id, muted);
   return (refresh(), { ok: muted ? "Бот молчит в этом чате" : "Бот снова отвечает в этом чате" });
-}
+});
