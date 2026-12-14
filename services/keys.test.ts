@@ -4,21 +4,33 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const enabled = !!process.env.TEST_DATABASE_URL;
 const NAMES = ["WAZZUP_API_TOKEN", "WAZZUP_CHANNEL_ID", "OPENAI_API_KEY"];
+const TG = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"];
 
 describe.skipIf(!enabled)("keys", async () => {
   const { db } = await import("@/db");
   const keys = await import("./keys");
   const ours: { channelId: string; state: string; phone: string | null } = { channelId: "c1", state: "active", phone: "+77751114447" };
-  const deps = (channels: (typeof ours)[], openaiError: string | null = null) => ({
+  const tgSent: string[] = [];
+  const telegram = (chat: string | null, bad = false) => ({
+    botName: async () => {
+      if (bad) throw new Error("Unauthorized");
+      return "guldala_crm_bot";
+    },
+    lastChat: async () => chat,
+    send: async (_t: string, c: string, text: string) => void tgSent.push(`${c}: ${text}`),
+  });
+  const deps = (channels: (typeof ours)[], openaiError: string | null = null, tg = telegram(null)) => ({
     channels: async () => channels,
     checkOpenai: async () => openaiError,
     connect: async () => ({ ok: true as const, state: "active" }),
+    telegram: tg,
   });
   const env = () => NAMES.map((k) => process.env[k]);
 
   beforeEach(async () => {
     await db.execute(sql`truncate app_state`);
-    for (const k of NAMES) vi.stubEnv(k, "");
+    for (const k of [...NAMES, ...TG]) vi.stubEnv(k, "");
+    tgSent.length = 0;
   });
   afterEach(() => vi.unstubAllEnvs());
 
@@ -30,7 +42,7 @@ describe.skipIf(!enabled)("keys", async () => {
     const r = await keys.saveKeys({ wazzup: "wz-1234", openai: "sk-proj-abcd" }, deps([{ channelId: "c0", state: "init", phone: null }, ours]));
     expect(r).toMatchObject({ ok: true, message: expect.stringContaining("+77751114447") });
     expect(env()).toEqual(["wz-1234", "c1", "sk-proj-abcd"]); // the active channel, not the first
-    expect(keys.keyInfo()).toEqual({ wazzup: "1234", openai: "abcd" });
+    expect(keys.keyInfo()).toMatchObject({ wazzup: "1234", openai: "abcd", telegram: null });
 
     for (const k of NAMES) vi.stubEnv(k, "from-env"); // a restart: the .env values come first
     await keys.loadKeys();
@@ -38,5 +50,28 @@ describe.skipIf(!enabled)("keys", async () => {
 
     await keys.saveKeys({ wazzup: "", openai: "sk-next-9999" }, deps([]));
     expect(env()).toEqual(["wz-1234", "c1", "sk-next-9999"]); // an empty field keeps its key
+  });
+
+  it("a Telegram token: checked with getMe, the chat that wrote /start kept and greeted; none yet — the first alert looks again", async () => {
+    expect(await keys.saveKeys({ wazzup: "", openai: "", telegram: "123:bad" }, deps([], null, telegram(null, true)))).toMatchObject({ ok: false, error: expect.stringContaining("Unauthorized") });
+    expect(process.env.TELEGRAM_BOT_TOKEN).toBe("");
+
+    const r = await keys.saveKeys({ wazzup: "", openai: "", telegram: "123:good" }, deps([], null, telegram(null)));
+    expect(r).toMatchObject({ ok: true, message: expect.stringContaining("Напишите ему /start") });
+    expect(keys.keyInfo()).toMatchObject({ telegram: "good", telegramChat: false });
+
+    const { notifyManager } = await import("./notify");
+    const send = vi.fn(async () => undefined);
+    expect(await notifyManager("Новый заказ", "текст", { send, find: async () => null })).toBe(false); // nobody wrote /start yet
+    expect(await notifyManager("Новый заказ", "текст", { send, find: async () => "-100777" })).toBe(true);
+    expect(send).toHaveBeenCalledWith("123:good", "-100777", "текст");
+    expect(process.env.TELEGRAM_CHAT_ID).toBe("-100777");
+    vi.stubEnv("TELEGRAM_CHAT_ID", "");
+    await keys.loadKeys(); // kept for the next start
+    expect(process.env.TELEGRAM_CHAT_ID).toBe("-100777");
+
+    const again = await keys.saveKeys({ wazzup: "", openai: "", telegram: "456:next" }, deps([], null, telegram("42")));
+    expect(again).toMatchObject({ ok: true, message: expect.stringContaining("@guldala_crm_bot сохранён, в чат ушло пробное сообщение") });
+    expect(tgSent).toEqual([expect.stringMatching(/^42: CRM Guldala подключена/)]);
   });
 });

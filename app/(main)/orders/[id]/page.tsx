@@ -15,7 +15,7 @@ import {
   statusAction,
   substituteAction,
 } from "@/app/(main)/actions";
-import { ActionForm, Preset, Submit } from "@/components/ActionForm";
+import { ActionForm, Submit } from "@/components/ActionForm";
 import { Composer } from "@/components/Composer";
 import { Sheet } from "@/components/Sheet";
 import { Stepper } from "@/components/Stepper";
@@ -26,11 +26,15 @@ import { discountAmount } from "@/lib/calc";
 import { describeEvent } from "@/lib/events";
 import { LETTER_STATUSES } from "@/lib/letters";
 import { almatyDay, dm, dmhm, hhmm, prettyPhone, tenge } from "@/lib/format";
+import { lineLabel } from "@/lib/colors";
 import { pctOptions } from "@/lib/settings";
 import { invoicePaidQ } from "@/lib/status";
 import { ORDER_TEMPLATES, orderText, type OrderTemplate } from "@/lib/templates";
 import { tulips } from "@/services/catalog";
 import { orderCard, orderView } from "@/services/orders";
+
+// «Body Builder (белые)»: the color beside every variety name, as in «Вручную» (call 14.12.2026)
+const colorOf = (p: { color: string | null; tulipType: string | null }) => lineLabel(p.color, p.tulipType).toLowerCase().replace(" классические", "");
 
 export const metadata: Metadata = { title: "Заказ" };
 
@@ -117,7 +121,11 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <span className="tabular-nums">{tenge(m.paid)}</span>
         </div>
         <div className="flex justify-between">
-          <span className="text-muted">Предоплата {o.prepaymentPct}%</span>
+          {o.prepaymentPct === 0 ? (
+            <span className="rounded-md bg-warn-bg px-1.5 font-semibold text-warn">Без предоплаты</span>
+          ) : (
+            <span className="text-muted">Предоплата {o.prepaymentPct}%</span>
+          )}
           <span className="tabular-nums">
             {tenge(m.prepayment)}
             {m.prepaymentDue > 0 && o.status === "confirmed" && <span className="text-up"> · осталось {tenge(m.prepaymentDue)}</span>}
@@ -130,7 +138,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             <div className="flex gap-1" role="group" aria-label="Процент предоплаты">
               {pctOptions(s).map((v) => (
                 <Submit key={v} name="pct" value={String(v)} className={`min-h-9 min-w-0 flex-1 px-0 text-xs ${v === o.prepaymentPct ? "btn-primary" : ""}`}>
-                  {v}%
+                  {v ? `${v}%` : "Без"}
                 </Submit>
               ))}
             </div>
@@ -325,12 +333,13 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 </Field>
               ))}
               {[0, 1].map((n) => (
-                <div key={n} className="grid grid-cols-[1fr_8.5rem] gap-2">
+                // minmax(0, …): a long variety name in the select widened the sheet past the phone's edge (call 14.12.2026, photo 9)
+                <div key={n} className="grid grid-cols-[minmax(0,1fr)_8.5rem] gap-2">
                   <select name="addProduct" aria-label="Добавить цвет" className="input" defaultValue="">
                     <option value="">+ добавить цвет</option>
                     {allProducts.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}
+                        {p.name} ({colorOf(p)})
                       </option>
                     ))}
                   </select>
@@ -353,7 +362,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                       <option value="">без замены</option>
                       {alts.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name}
+                          {p.name} ({colorOf(p)})
                         </option>
                       ))}
                     </select>
@@ -370,20 +379,20 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <Sheet label="Скидка">
             <ActionForm action={discountAction} className="grid grid-cols-2 gap-3">
               <input type="hidden" name="id" value={o.id} />
-              <div className="col-span-2 flex flex-wrap gap-2">
-                {[5, 10, 15, 20].map((pct) => (
-                  <Preset key={pct} name="amount" value={discountAmount(o.subtotal, pct)}>
-                    {pct}% · {tenge(discountAmount(o.subtotal, pct))}
-                  </Preset>
-                ))}
-                {o.discountAmount > 0 && (
-                  <Preset name="amount" value={0}>
-                    Без скидки
-                  </Preset>
-                )}
+              {/* 1, 2, 5 or 10 % first, a sum of its own below (call 14.12.2026 + Nikita's answer); the order keeps the sum in ₸ */}
+              <div className="col-span-2 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Скидка">
+                {[0, 1, 2, 5, 10].map((pct) => {
+                  const amount = discountAmount(o.subtotal, pct);
+                  return (
+                    <label key={pct} className={`btn min-h-11 gap-2 text-sm has-checked:border-accent has-checked:bg-mint has-checked:text-accent-dark ${pct ? "" : "col-span-2"}`}>
+                      <input type="radio" name="amount" value={amount} defaultChecked={amount === o.discountAmount} className="sr-only" />
+                      {pct ? `${pct}% · −${tenge(amount)}` : "Без скидки"}
+                    </label>
+                  );
+                })}
               </div>
-              <Field label="Скидка, ₸">
-                <input name="amount" inputMode="numeric" defaultValue={o.discountAmount} className="input" />
+              <Field label="Или своя сумма, ₸">
+                <input name="custom" inputMode="numeric" placeholder="например 15 000" className="input" />
               </Field>
               <Field label="Причина">
                 <input name="reason" defaultValue={o.discountReason ?? ""} className="input" />

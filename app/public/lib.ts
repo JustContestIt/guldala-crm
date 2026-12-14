@@ -20,4 +20,4 @@ export const tooMany = (req: Request, phone: string, perPhone = 5, perIp = 20) =
 };
 
 export const refuse = (error: string, status = 400) => NextResponse.json({ error }, { status });
-export const TOO_MANY = "Слишком много заявок с этого номера или адреса. Попробуйте через час или напишите Татьяне в WhatsApp.";
+export const TOO_MANY = "Слишком много заявок с этого номера или адреса. Попробуйте через час или напишите нам в WhatsApp.";

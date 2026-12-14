@@ -50,7 +50,8 @@ export const updateSeasonAction = logged("Настройки сезона", asyn
     price_lock_on: oneOf(fd, "price_lock_on", ["prepaid", "confirmed"], "confirmed"),
     client_notifications: oneOf(fd, "client_notifications", ["manual", "auto"], "manual"),
     stock_many_above_stems: int(fd, "stock_many_above_stems"),
-    white_max_stems: int(fd, "white_max_stems"),
+    white_max_pct: int(fd, "white_max_pct"),
+    balance_due_date: day(fd, "balance_due_date") ?? "",
     storage_fee_per_day: 0, // the fridge is gone (review 09.11.2026, С2): nobody can ask for it, a saved season charges nothing
   };
   return answer(await svc.updateSeason(id, seasonFields(fd), settings), "Сохранено");
@@ -121,7 +122,7 @@ export const connectWhatsappAction = logged("Подключение WhatsApp", a
 // «Настройки → Ключи»: each key is checked with its service before anything is saved
 export const keysAction = logged("Ключи", async (_: FormState, fd: FormData): Promise<FormState> => {
   await requireOwner();
-  const r = await saveKeys({ wazzup: str(fd, "wazzup", 1000), openai: str(fd, "openai", 1000) });
+  const r = await saveKeys({ wazzup: str(fd, "wazzup", 1000), openai: str(fd, "openai", 1000), telegram: str(fd, "telegram", 200) });
   return r.ok ? done(r.message) : { error: r.error };
 });
 

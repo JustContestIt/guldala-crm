@@ -32,7 +32,7 @@ describe.skipIf(!enabled)("products", async () => {
 
   it("names a Склад group by color and type", async () => {
     const { lineLabel } = await import("./settings");
-    expect([lineLabel("red", "classic"), lineLabel("yellow", "double"), lineLabel(null, null)]).toEqual(["Красные классические", "Жёлтые махровые", "Без цвета классические"]);
+    expect([lineLabel("red", "classic"), lineLabel("yellow", "double"), lineLabel(null, null)]).toEqual(["Красные классические", "Жёлтые пионовидные", "Без цвета классические"]);
   });
 
   it("sets a product's season total in stems: the plan first, then one adjustment by the difference with a reason", async () => {

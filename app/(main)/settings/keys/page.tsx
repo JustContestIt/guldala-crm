@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "Ключи" };
 
 const state = (tail: string | null) => (tail ? `задан, …${tail}` : "не задан");
 
-// «Настройки → Ключи» (12.12.2026): the Wazzup and OpenAI keys; a saved key is never shown back, only its last four characters.
+// «Настройки → Ключи» (12.12.2026): the Wazzup, OpenAI and Telegram keys; a saved key is never shown back, only its last four characters.
 // new-password keeps the browser from filling in the CRM login password.
 export default async function KeysPage() {
   await requireOwner();
@@ -25,6 +25,13 @@ export default async function KeysPage() {
         <Field label={`OpenAI — ${state(k.openai)}`}>
           <input name="openai" type="password" className="input" autoComplete="new-password" spellCheck={false} placeholder="Новый ключ с platform.openai.com" />
         </Field>
+        <Field label={`Telegram для уведомлений — ${state(k.telegram)}${k.telegram && !k.telegramChat ? ", чат ещё не найден" : ""}`}>
+          <input name="telegram" type="password" className="input" autoComplete="new-password" spellCheck={false} placeholder="Токен бота из @BotFather" />
+        </Field>
+        <p className="text-sm text-muted">
+          Telegram: создайте бота в @BotFather, вставьте сюда его токен и напишите боту /start (или добавьте его в группу менеджеров) — туда придут уведомления о
+          новых заказах и о чатах, которые бот передал менеджеру.
+        </p>
         <p className="text-sm text-muted">
           Пустое поле — ключ остаётся прежним. Перед сохранением CRM проверяет ключ: у Wazzup — канал WhatsApp (и сразу подписывает вебхуки), у OpenAI — что ключ принят. Баланс
           OpenAI здесь не виден: platform.openai.com → Billing.

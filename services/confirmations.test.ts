@@ -124,7 +124,7 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
     expect(await statusOf(row.id)).toBe("prepaid");
     const all = await told();
     expect(all).toHaveLength(4);
-    expect(all[3][1]).toMatch(/Принята предоплата 40 % — 9\s600\s₸\. Остаток оплаты при выдаче — 14\s400\s₸\./);
+    expect(all[3][1]).toMatch(/Принята предоплата 40 % — 9\s600\s₸\. Остаток оплаты 14\s400\s₸ — при выдаче\./);
     expect((await o.markPayReady(row.id)).ok).toBe(false); // nothing is awaited any more
   });
 

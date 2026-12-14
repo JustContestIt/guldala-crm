@@ -9,6 +9,7 @@ import { requireUser } from "@/lib/auth";
 import { almatyDay, dmhm, tenge } from "@/lib/format";
 import { orderText } from "@/lib/templates";
 import { currentSeason, productOpts, seasonRules } from "@/services/catalog";
+import { CLIENT_TYPES } from "@/services/clients";
 import { expireHolds, orderCard, orderView } from "@/services/orders";
 import { Calculator } from "./Calculator";
 
@@ -32,7 +33,10 @@ export default async function QuotePage({ searchParams }: { searchParams: Promis
     seasonRules(season.id),
     productOpts(season.id),
     // shortcut: every client goes to the browser for autocomplete; fine for hundreds, search on the server past a few thousand
-    db.select({ phone: clients.phone, name: clients.name, company: clients.company, email: clients.email }).from(clients).orderBy(asc(clients.name)),
+    db
+      .select({ phone: clients.phone, name: clients.name, company: clients.company, email: clients.email, clientType: clients.clientType })
+      .from(clients)
+      .orderBy(asc(clients.name)),
   ]);
   return (
     <div className="space-y-4">
@@ -45,6 +49,7 @@ export default async function QuotePage({ searchParams }: { searchParams: Promis
         pickupFrom={season.pickupFrom}
         pickupTo={season.pickupTo}
         clients={clientList}
+        types={CLIENT_TYPES}
         phone={sp.phone ?? ""}
       />
     </div>

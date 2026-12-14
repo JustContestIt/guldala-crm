@@ -61,9 +61,19 @@ describe("orderText", () => {
   it("booking of a prepaid order says what was taken and what is left", () => {
     const t = orderText("booking", { ...o, holdUntil: null, prepaymentDue: 0, paid: 16_800, balance: 25_200 });
     expect(t).toContain("Подтверждение заказа T-2027-0042");
-    expect(t).toMatch(/Принята предоплата 40 % — 16\s800\s₸\. Остаток оплаты при выдаче — 25\s200\s₸\./);
+    expect(t).toMatch(/Принята предоплата 40 % — 16\s800\s₸\. Остаток оплаты 25\s200\s₸ — при выдаче\./);
     expect(t).not.toContain("Kaspi");
     expect(orderText("booking", { ...o, holdUntil: null, prepaymentDue: 0, paid: 42_000, balance: 0 })).toContain("Заказ оплачен полностью.");
+  });
+
+  it("the rest is due by the season's day, and an order without prepayment says so (call 14.12.2026)", () => {
+    const due = { ...o, balanceDue: "2027-02-15" };
+    expect(orderText("booking", { ...due, holdUntil: null, prepaymentDue: 0, paid: 16_800, balance: 25_200 })).toMatch(/Остаток оплаты 25\s200\s₸ — до 15\.02\.2027, не позже\./);
+    expect(orderText("booking", due)).toContain("Остаток после предоплаты — до 15.02.2027, не позже.");
+    expect(orderText("booking", o)).not.toContain("Остаток после предоплаты");
+    const none = orderText("booking", { ...due, pct: 0, prepayment: 0, prepaymentDue: 0, holdUntil: null, balance: 42_000 });
+    expect(none).toMatch(/Заказ без предоплаты\. Оплата 42\s000\s₸ — до 15\.02\.2027, не позже\./);
+    expect(none).not.toContain("Принята предоплата");
   });
 
   it("the booking reminder asks for the prepayment, or for the invoice already out", () => {

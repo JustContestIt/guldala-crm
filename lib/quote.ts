@@ -2,9 +2,9 @@
 import { negotiable, orderProblems, prepayDiscountPct, prepaymentAmount, priceLines, shortages, stemsOf, storageDays, type Rule, type TulipType } from "./calc";
 import { doublePrice, type SeasonSettings } from "./settings";
 
-export type ProductOpt = { id: string; name: string; tulipType: TulipType; packSize: number; freeStems: number };
+export type ProductOpt = { id: string; name: string; tulipType: TulipType; packSize: number; freeStems: number; color: string | null; group: string }; // group: «Белые классические»
 export type LineState = { key: string; packs: number }; // key: product id, or "classic" / "double" for «any color»
-export const ANY: Record<TulipType, string> = { classic: "Классика, любой цвет", double: "Махровые, любой цвет" };
+export const ANY: Record<TulipType, string> = { classic: "Классика, любой цвет", double: "Пионовидные, любой цвет" };
 
 export function computeQuote(a: {
   lines: LineState[];

@@ -183,6 +183,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       </div>
                       <p className="truncate font-semibold">{who(r)}</p>
                       <p className="font-semibold tabular-nums">{tenge(r.total)}</p>
+                      {/* the manager's «без предоплаты» order sits in «Предоплачен» unpaid: mark it (Nikita, 14.12.2026) */}
+                      {r.prepaymentPct === 0 && <p className="w-fit rounded-md bg-warn-bg px-1.5 text-xs font-semibold text-warn">Без предоплаты</p>}
                       {paidLine(r) && <p className="tabular-nums">{paidLine(r)}</p>}
                       {waiting(r) && <p className="text-muted">{waiting(r)}</p>}
                       {invoiceOf.has(r.id) && <p className="font-semibold text-warn">Ожидается оплата · {tenge(invoiceOf.get(r.id)!.amount)}</p>}

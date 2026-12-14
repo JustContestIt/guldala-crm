@@ -33,7 +33,8 @@ function seasonProblem(f: SeasonFields, s: SeasonSettings) {
   const ints = [s.pack_size, s.min_order_stems, s.hold_days, s.prepayment_min_pct, s.prepayment_max_pct, s.prepayment_step, s.stock_many_above_stems];
   if (ints.some((n) => !Number.isInteger(n) || n < 1)) return "Числовые параметры — целые числа больше нуля";
   if (!Number.isInteger(s.storage_fee_per_day) || s.storage_fee_per_day < 0) return "Холодильник — целое число тенге в сутки, 0 — бесплатно";
-  if (!Number.isInteger(s.white_max_stems) || s.white_max_stems < 0) return "Лимит белых — целое число штук, 0 — без лимита";
+  if (!Number.isInteger(s.white_max_pct) || s.white_max_pct < 0 || s.white_max_pct > 100) return "Белые — целый процент от 0 до 100, 0 — без лимита";
+  if (s.balance_due_date && !/^\d{4}-\d{2}-\d{2}$/.test(s.balance_due_date)) return "Срок второй оплаты — дата";
   if (s.prepayment_min_pct > s.prepayment_max_pct || s.prepayment_max_pct > 100) return "Предоплата: от ≤ до ≤ 100";
   if ((s.prepayment_max_pct - s.prepayment_min_pct) % s.prepayment_step) return "Шаг предоплаты должен укладываться между «от» и «до»";
   if (!parseHours(s.pickup_hours) || !parseHours(s.pickup_hours_peak)) return "Часы выдачи в виде 08:00–18:00";
@@ -125,15 +126,8 @@ export async function saveGrid(seasonId: string, rows: GridRule[]): Promise<Res>
   return ok;
 }
 
-// The site's colors (site/content/colors.ts): the site and the bot show a product only in one of them
-// cream is its own line and lilac, violet and purple are one «пурпурный» (the client's list of 09.12.2026)
-export const COLORS = { red: "красный", white: "белый", cream: "сливочный", pink: "розовый", yellow: "жёлтый", purple: "пурпурный", orange: "оранжевый" } as const;
-export type Color = keyof typeof COLORS;
-// «Красные классические»: how the Склад and «Сегодня» group products, a variety each (Nikita 12.12.2026)
-export const lineLabel = (color: string | null, type: string | null) => {
-  const c = color && color in COLORS ? COLORS[color as Color].replace(/ый$/, "ые") : "без цвета";
-  return `${c[0].toUpperCase()}${c.slice(1)} ${type === "double" ? "махровые" : "классические"}`;
-};
+import type { Color } from "@/lib/colors";
+export { COLORS, lineLabel, type Color } from "@/lib/colors";
 
 export type ProductFields = { name: string; tulipType: TulipType; color: Color; varieties: string; isActive: boolean; sortOrder: number };
 

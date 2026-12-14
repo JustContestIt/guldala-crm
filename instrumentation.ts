@@ -1,7 +1,7 @@
 import type { Instrumentation } from "next";
 
 // The CRM's only timer (10.12.2026): every 10 minutes the bookings in their last day get their one reminder
-// (services/confirmations.ts sendReminders)
+// (services/confirmations.ts sendReminders), and the bot writes the follow-ups it agreed on (services/assistant.ts followUps)
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   // keys saved in «Настройки → Ключи» replace the .env ones before the first request
@@ -10,15 +10,16 @@ export async function register() {
   const g = globalThis as { reminders?: ReturnType<typeof setInterval> };
   if (g.reminders) return; // a dev reload registers again
   const { sendReminders } = await import("@/services/confirmations");
+  const { followUps } = await import("@/services/assistant");
   const { record } = await import("@/services/journal");
-  g.reminders = setInterval(
-    () =>
-      sendReminders().catch((e) => {
-        console.error(`[reminders] ${e}`);
-        return record({ source: "timer", action: "Напоминания о брони", ok: false, result: e instanceof Error ? e.message : String(e) });
-      }),
-    10 * 60_000,
-  );
+  const failed = (action: string) => (e: unknown) => {
+    console.error(`[reminders] ${action}: ${e}`);
+    return record({ source: "timer", action, ok: false, result: e instanceof Error ? e.message : String(e) });
+  };
+  g.reminders = setInterval(() => {
+    sendReminders().catch(failed("Напоминания о брони"));
+    followUps().catch(failed("Бот пишет первым"));
+  }, 10 * 60_000);
   g.reminders.unref();
   console.log("[reminders] timer on: every 10 min");
 }

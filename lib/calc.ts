@@ -43,11 +43,10 @@ export function prepayDiscountPct(s: SeasonSettings, pct: number, day: string, p
 export const discounted = (price: number, offPct: number) => Math.round((price * (100 - offPct)) / 100);
 export const discountAmount = (subtotal: number, pct: number) => Math.floor((subtotal * pct) / 100);
 
+// 0 = «без предоплаты»: the manager's choice only (call 14.12.2026), services/orders.ts refuses it from the site and the bot
 export const isValidPct = (pct: number, s: SeasonSettings) =>
-  Number.isInteger(pct) &&
-  pct >= s.prepayment_min_pct &&
-  pct <= s.prepayment_max_pct &&
-  (pct - s.prepayment_min_pct) % s.prepayment_step === 0;
+  pct === 0 ||
+  (Number.isInteger(pct) && pct >= s.prepayment_min_pct && pct <= s.prepayment_max_pct && (pct - s.prepayment_min_pct) % s.prepayment_step === 0);
 
 // Periods either match or don't touch, and a period has one price per «от N шт»
 export function gridProblems(rules: Omit<Rule, "id">[]): string[] {

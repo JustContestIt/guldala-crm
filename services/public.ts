@@ -6,10 +6,11 @@ import { clients, conversations, orders } from "@/db/schema";
 import { callbackUrl, paymentProvider } from "@/integrations/payments";
 import { availableStems, dueOnline, type TulipType } from "@/lib/calc";
 import { almatyDay, dm, hhmm, normalizePhone, tenge } from "@/lib/format";
-import { DEFAULT_SETTINGS, doublePrice, negotiableFrom, prepayDiscountTerms, whiteMax } from "@/lib/settings";
+import { balanceDue, DEFAULT_SETTINGS, doublePrice, negotiableFrom, prepayDiscountTerms, whiteMaxPct } from "@/lib/settings";
 import { varietyNames } from "@/lib/slug";
 import { orderText } from "@/lib/templates";
 import { currentSeason, seasonRules, stockInput, tulips } from "./catalog";
+import { orderPlaced } from "./notify";
 import { sendMessage, whatsappConversation } from "./messages";
 import { createOrder, openOnlinePayment, orderCard, orderView, totalsByPct, type Channel } from "./orders";
 
@@ -41,6 +42,8 @@ export async function seasonCurrent() {
       discount: { pct: off.pct, minDays: off.days }, // 100 % prepayment at least minDays before pickup: pct off (Ц2)
       negotiableFrom: negotiableFrom(s), // from this many flowers the price is agreed with Tatiana, 0 = never (27.11.2026)
       doublePrice: doublePrice(s), // a double costs this at any order size; 0 = by priceGrid like a classic (09.12.2026)
+      whiteMaxPct: whiteMaxPct(s), // white is at most this % of an order's flowers, 0 = no limit (call 14.12.2026)
+      balanceDue: balanceDue(s), // YYYY-MM-DD the rest is paid by, null = at pickup (call 14.12.2026)
       onlinePay: !!paymentProvider(), // «pay now» = a card on the order page, not a Kaspi invoice (spec §20)
     },
     asOf: new Date().toISOString(),
@@ -51,17 +54,13 @@ export async function seasonCurrent() {
       .map((p) => {
         const n = Math.max(0, free.get(p.id) ?? 0);
         const packs = Math.floor(n / p.packSize);
-        // «не больше N белых в одном заказе»: the site's stepper stops at maxPacks, `limited` tells it why
-        // shortcut: the cap is per product, so two white ones (classic + double, or a variety each) would each get it; sum them here when that happens (createOrder already counts all)
-        const cap = p.color === "white" && whiteMax(s) > 0 ? Math.floor(whiteMax(s) / p.packSize) : Infinity;
         return {
           productId: p.id,
           color: p.color ?? "",
           type: p.tulipType as TulipType,
           // «В наличии» above 2 000, «Ограниченное количество» down to one pack, less than a pack can't be ordered (client 12.12.2026)
           status: packs === 0 ? "none" : n > manyAbove ? "many" : "few",
-          maxPacks: Math.min(packs, cap),
-          limited: cap <= packs, // the order limit, not the stock, is what stops the client
+          maxPacks: packs,
           // «Сорта внутри» of the Склад: a name the site doesn't know yet is sold there at once in this line (Nikita 10.12.2026)
           varieties: varietyNames(p.varieties),
         };
@@ -87,12 +86,12 @@ export type SiteOrder = {
 export async function createSiteOrder(o: SiteOrder, channel: Channel = "site") {
   const slot = /^(\d{2}:\d{2})/.exec(o.pickupSlot)?.[1] ?? null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(o.pickupDate) || !slot) return { ok: false as const, error: "Укажите дату и время выдачи" };
-  // no BIN field in clients (spec §6): who the invoice is for travels in the comment
+  // no BIN field in clients (spec §6): who the invoice is for travels in the comment. Since the call of 14.12.2026 a legal
+  // entity gives only its name («legal» from the site, «ip» / «too» from the bot); the manager asks the rest herself
   const { legalType: t, orgName, bin } = o.client;
-  // an ИП gives no name or ИИН/БИН since 09.12.2026 («дополнительные данные запрашивать не нужно», Алиям); an older site build may still send them
-  const ipName = orgName.replace(/^ИП\s+/i, ""); // the line says «ИП» itself
-  const ip = `Счёт на ИП${ipName ? ` «${ipName}»` : ""}${bin ? `, ИИН/БИН ${bin}` : ""}`;
-  const legal = t === "too" ? `Счёт на ТОО «${orgName}», БИН ${bin}` : t === "person" ? "Счёт на физ. лицо" : t === "ip" ? ip : "";
+  const kind = t === "ip" ? "ИП" : t === "too" ? "ТОО" : "юр. лицо";
+  const name = t === "ip" || t === "too" ? orgName.replace(new RegExp(`^${kind}\\s+`, "i"), "") : orgName; // the line says «ИП» itself
+  const legal = t === "person" ? "Счёт на физ. лицо" : t ? `Счёт на ${kind}${name ? ` «${name}»` : ""}${bin ? `, БИН ${bin}` : ""}` : "";
   const r = await createOrder(
     {
       phone: o.client.phone,
@@ -117,8 +116,8 @@ export async function createSiteOrder(o: SiteOrder, channel: Channel = "site") {
   if (!r.ok) return r;
   const card = (await orderCard(r.id))!;
   const sent = await sendMessage({ phone: card.client.phone, text: orderText("booking", orderView(card)), templateKey: "booking", orderId: r.id }, null);
-  // Tatiana's push: the server log until the Telegram bot (stage H)
   console.log(`[${channel}] заказ ${r.number} (${r.status}) от ${card.client.phone}, ${tenge(card.order.total)}; booking: ${sent.ok ? sent.provider : sent.error}`);
+  await orderPlaced(card, channel, o.client); // the manager's Telegram alert (14.12.2026)
   return {
     ok: true as const,
     orderNumber: r.number,

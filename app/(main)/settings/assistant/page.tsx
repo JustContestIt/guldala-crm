@@ -22,7 +22,7 @@ const EFFORT_LABEL: Record<Effort, string> = {
   max: "максимальное (max)",
 };
 
-const FILTER: Record<RunFilter, string> = { error: "Ошибки", silent: "Промолчал", handoff: "Передал Татьяне" };
+const FILTER: Record<RunFilter, string> = { error: "Ошибки", silent: "Промолчал", handoff: "Передал менеджеру" };
 
 // Spec §5.8 «Ассистент»: mode, the OpenAI model from the account's list, reasoning effort; the run journal; the prompt files to read
 export default async function AssistantPage({ searchParams }: { searchParams: Promise<{ runs?: string }> }) {
@@ -47,7 +47,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
       <BackLink href="/more">Настройки</BackLink>
       <h1>Ассистент</h1>
       <section className="card space-y-2 text-sm">
-        <p>Бот отвечает на входящие в WhatsApp по правилам и базе знаний ниже и оформляет заказ, как сайт. В чате, где Татьяна ответила сама, бот молчит — включить его снова можно в карточке клиента.</p>
+        <p>Бот отвечает на входящие в WhatsApp по правилам и базе знаний ниже и оформляет заказ, как сайт. В чате, где менеджер ответил сам, бот молчит — включить его снова можно в карточке клиента.</p>
         {!key && <p className="text-up">Нет ключа OpenAI (Настройки → Ключи) — ассистент молчит.</p>}
         {listError && <p className="text-warn">Список моделей OpenAI не загрузился: {listError}</p>}
         {tests && <p className="text-warn">Тестовый режим: бот отвечает только номерам {tests}.</p>}
@@ -56,7 +56,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
         <Field label="Режим">
           <select name="mode" defaultValue={a.mode} className="input">
             <option value="off">выключен</option>
-            <option value="draft">черновики — отправляет Татьяна</option>
+            <option value="draft">черновики — отправляет менеджер</option>
             <option value="auto">отвечает сам</option>
           </select>
         </Field>

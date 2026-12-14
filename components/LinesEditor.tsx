@@ -1,6 +1,5 @@
 "use client";
 
-import type { TulipType } from "@/lib/calc";
 import { tenge } from "@/lib/format";
 import { ANY, type LineState, type ProductOpt } from "@/lib/quote";
 
@@ -19,14 +18,10 @@ export function LinesEditor({
 }) {
   const set = (i: number, patch: Partial<LineState>) => onChange(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const free = (p: ProductOpt) => Math.max(0, Math.floor(p.freeStems / p.packSize));
-  const group = (t: TulipType) =>
-    products
-      .filter((p) => p.tulipType === t)
-      .map((p) => (
-        <option key={p.id} value={p.id}>
-          {p.name} · свободно {free(p)} пач.
-        </option>
-      ));
+  // a group per color, as on the site: «Белые классические», then the next color (call 14.12.2026)
+  const groups = new Map<string, ProductOpt[]>();
+  for (const p of [...products].sort((a, b) => (a.tulipType === b.tulipType ? a.group.localeCompare(b.group, "ru") : a.tulipType === "classic" ? -1 : 1)))
+    groups.set(p.group, [...(groups.get(p.group) ?? []), p]);
 
   return (
     <div className="space-y-3">
@@ -42,8 +37,15 @@ export function LinesEditor({
                     <option value="double">{ANY.double}</option>
                   </optgroup>
                 )}
-                <optgroup label="Классические">{group("classic")}</optgroup>
-                <optgroup label="Махровые">{group("double")}</optgroup>
+                {[...groups].map(([label, ps]) => (
+                  <optgroup key={label} label={label}>
+                    {ps.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({label.toLowerCase().replace(" классические", "")}) · свободно {free(p)} пач.
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
               </select>
               <button
                 type="button"

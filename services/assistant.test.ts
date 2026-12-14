@@ -5,7 +5,8 @@ import { fakeProvider, type MessagingProvider } from "@/integrations/messaging";
 import type { Model, ModelRequest } from "@/integrations/openai";
 import { handleWebhook } from "@/integrations/wazzup";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
-import { BOT_GREETING } from "@/lib/templates";
+import { addDays, almatyDay } from "@/lib/format";
+import { BOT_GREETING, BOT_GREETING_KZ } from "@/lib/templates";
 
 const enabled = !!process.env.TEST_DATABASE_URL;
 const CH = "channel-test";
@@ -38,8 +39,7 @@ const order = (extra: object = {}) => ({
   pickupTime: "10:00",
   pickupMethod: "self_pickup",
   storage: true, // the fridge is gone (review 09.11.2026, С2): a model that still asks for it gets an order without it
-  legalType: "ip",
-  bin: null,
+  legalType: "person",
   orgName: null,
   comment: "Сорта: Strong Love",
   ...extra,
@@ -49,7 +49,7 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
   const { db } = await import("@/db");
   const s = await import("@/db/schema");
   const { receiveWebhook } = await import("./messages");
-  const { assistantSettings, replyTo, runLog, saveAssistantSettings } = await import("./assistant");
+  const { assistantSettings, followUps, replyTo, runLog, saveAssistantSettings } = await import("./assistant");
   const { saveState } = await import("./settings");
 
   const sent: string[] = [];
@@ -66,11 +66,12 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
 
   beforeEach(async () => {
     await db.execute(
-      sql`truncate users, clients, seasons, products, price_rules, stock_plans, stock_adjustments, orders, order_items, payments, order_events, conversations, messages, app_state cascade`,
+      sql`truncate users, clients, seasons, products, price_rules, stock_plans, stock_adjustments, orders, order_items, payments, order_events, conversations, messages, app_state, journal cascade`,
     );
     vi.stubEnv("OPENAI_API_KEY", "test");
     vi.stubEnv("WAZZUP_CHANNEL_ID", CH);
     vi.stubEnv("WAZZUP_TEST_PHONES", "");
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "");
     sent.length = 0;
     const [season] = await db
       .insert(s.seasons)
@@ -115,13 +116,20 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     expect(sent).toEqual([BOT_GREETING]);
   });
 
-  it("«а скидка будет?» → handoff: the chat goes quiet, Tatiana gets a note, the client is told", async () => {
-    const m = script([{ name: "handoff", args: { reason: "спрашивает про скидку" } }], "Передал ваш вопрос Татьяне, она ответит.");
+  it("«а скидка будет?» → handoff: the chat goes quiet, the manager gets a note, «Ждут менеджера» and a Telegram alert", async () => {
+    const m = script([{ name: "handoff", args: { reason: "спрашивает про скидку" } }], "Передал ваш вопрос менеджеру Гульзире, она ответит.");
     await say("а скидка будет?", m.model);
-    expect(sent).toEqual([`${BOT_GREETING}\n\nПередал ваш вопрос Татьяне, она ответит.`]);
+    expect(sent).toEqual([`${BOT_GREETING}\n\nПередал ваш вопрос менеджеру Гульзире, она ответит.`]);
+    expect(m.outputs(1)[0].done).toContain("Передал ваш вопрос менеджеру Гульзире");
     expect((await conversation()).assistantMutedAt).not.toBeNull();
     const [client] = await db.select().from(s.clients);
-    expect(client.notes).toMatch(/бот передал Татьяне: спрашивает про скидку$/);
+    expect(client.notes).toMatch(/бот передал менеджеру: спрашивает про скидку$/);
+    const { waitingManager } = await import("./messages");
+    expect(await waitingManager()).toMatchObject([{ id: client.id, reason: "спрашивает про скидку" }]);
+    // no Telegram token here: nothing is sent, the journal says why and keeps the alert's text
+    const [alert] = await db.select().from(s.journal).where(eq(s.journal.source, "telegram"));
+    expect(alert).toMatchObject({ action: "Бот передал чат", ok: false, result: expect.stringContaining("Telegram не подключён") });
+    expect(alert.result).toContain("Вопрос: спрашивает про скидку");
     const [reply] = await db.select().from(s.messages).where(eq(s.messages.author, "assistant"));
     expect(reply).toMatchObject({ status: "sent", direction: "out" });
 
@@ -131,6 +139,62 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     expect(sent).toHaveLength(1);
     expect(log.mock.calls.flat().join(" ")).toContain("[assistant] no answer: чат выключен");
     log.mockRestore();
+
+    // the manager answers from the phone: the chat leaves «Ждут менеджера», the bot stays quiet
+    await receiveWebhook(handleWebhook({ messages: [{ messageId: "w-echo", channelId: CH, chatType: "whatsapp", chatId: PHONE, type: "text", text: "Добрый день!", isEcho: true }] }));
+    expect(await waitingManager()).toEqual([]);
+    expect((await conversation()).assistantMutedAt).not.toBeNull();
+  });
+
+  it("greets again on a new Almaty day, by name; a Kazakh writer gets the Kazakh greeting", async () => {
+    await say("Есть красные?", script([{ name: "update_client", args: { name: "Айгуль", company: null } }], "Красных много.").model);
+    await db.update(s.messages).set({ createdAt: new Date(Date.now() - 86_400_000) }); // that was yesterday
+    const m = script("Белых мало.");
+    await say("А белые?", m.model);
+    expect(sent.at(-1)).toBe("Здравствуйте, Айгуль!\n\nБелых мало.");
+    expect(m.asked[0].input[0]).toMatchObject({ content: expect.stringContaining("Сегодня ты ещё не писал клиенту") });
+    await say("А розовые?", script("Розовых много.").model);
+    expect(sent.at(-1)).toBe("Розовых много."); // once a day
+    await db.update(s.messages).set({ createdAt: new Date(Date.now() - 86_400_000) });
+    await say("Здравствуйте", script("").model);
+    expect(sent.at(-1)).toBe("Розовых много."); // a new day's hello alone is not sent
+
+    await db.execute(sql`truncate conversations, messages cascade`);
+    await say("Сәлеметсіз бе! Қызғалдақ бағасы қанша?", script("Бағасы — 200 ₸.").model);
+    expect(sent.at(-1)).toBe(`${BOT_GREETING_KZ}\n\nБағасы — 200 ₸.`);
+  });
+
+  it("«подумаю» → follow_up: the bot writes once on the agreed day in working hours, not when the client wrote first or the chat is muted", async () => {
+    const day2 = addDays(almatyDay(new Date()), 2);
+    const past = script([{ name: "follow_up", args: { date: "2020-01-01", note: "x" } }], "Хорошо.");
+    await say("подумаю", past.model);
+    expect(past.outputs(1)[0].error).toMatch(/с завтрашнего дня/);
+    const plan = script([{ name: "follow_up", args: { date: day2, note: "думает про 20 пачек красных к 6 марта" } }], "Хорошо, напишу вам послезавтра.");
+    await say("подумаю, отвечу послезавтра", plan.model);
+    expect(plan.outputs(1)[0].done).toMatch(/Напишешь клиенту/);
+    expect((await conversation())).toMatchObject({ followUpAt: new Date(`${day2}T11:00:00+05:00`), followUpNote: "думает про 20 пачек красных к 6 марта" });
+
+    const at = (h: number) => new Date(`${day2}T${String(h).padStart(2, "0")}:30:00+05:00`);
+    const later = script("Добрый день! Удалось подумать над заказом?");
+    expect(await followUps(at(9), { model: later.model, provider })).toBe(0); // before working hours: waits
+    expect(await followUps(at(11), { model: later.model, provider })).toBe(1);
+    expect(sent.at(-1)).toBe("Добрый день! Удалось подумать над заказом?");
+    expect(later.asked[0].input[0]).toMatchObject({ content: expect.stringContaining("думает про 20 пачек красных") });
+    expect(later.asked[0].tools.map((t) => t.name)).not.toContain("follow_up"); // one per pause
+    expect((await conversation()).followUpAt).toBeNull();
+    expect(await followUps(at(12), { model: later.model, provider })).toBe(0);
+
+    // the client writes before the day: the plan is dropped; a muted chat loses it without a word
+    await say("подумаю", script([{ name: "follow_up", args: { date: null, note: "подумает" } }], "Хорошо.").model);
+    expect((await conversation()).followUpAt).not.toBeNull();
+    await say("ок, давайте 10 пачек", script("Какие цвета?").model);
+    expect((await conversation()).followUpAt).toBeNull();
+    await say("подумаю", script([{ name: "follow_up", args: { date: null, note: "подумает" } }], "Хорошо.").model);
+    await db.update(s.conversations).set({ assistantMutedAt: new Date() });
+    const quiet = script("—");
+    expect(await followUps(new Date(`${addDays(almatyDay(new Date()), 3)}T12:00:00+05:00`), { model: quiet.model, provider })).toBe(0);
+    expect(quiet.asked).toHaveLength(0);
+    expect((await conversation()).followUpAt).toBeNull();
   });
 
   it("journals every run: the tools with arguments and answers, the reasoning, why it kept quiet, the error", async () => {
@@ -156,11 +220,11 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     expect(err.run).toMatchObject({ outcome: "error", reason: "429 You exceeded your current quota", steps: [] });
 
     await setMode("auto");
-    await say("позовите Татьяну", script([{ name: "handoff", args: { reason: "просит Татьяну" } }], "Передал Татьяне.").model);
+    await say("позовите менеджера", script([{ name: "handoff", args: { reason: "просит менеджера" } }], "Передал менеджеру.").model);
     await say("алло?", script("—").model);
     const [quiet] = await runLog({ only: "silent" });
     expect(quiet.run).toMatchObject({ outcome: "silent", reason: "чат выключен" });
-    expect((await runLog({ only: "handoff" })).map((r) => r.run.steps[0].calls[0].result)).toEqual([{ done: expect.stringContaining("Чат передан Татьяне") }]);
+    expect((await runLog({ only: "handoff" })).map((r) => r.run.steps[0].calls[0].result)).toEqual([{ done: expect.stringContaining("Чат передан менеджеру Гульзире") }]);
     expect(await runLog({ conversationId: (await conversation()).id })).toHaveLength(5);
   });
 
@@ -209,14 +273,21 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     expect(noDate.outputs(2)[0].error).toMatch(/дата вывоза/);
     expect(await db.select().from(s.orders)).toEqual([]);
 
+    const legal = script([{ name: "create_order", args: order({ legalType: "too", orgName: null }) }], "Как называется ТОО?");
+    await say("оформите на ТОО", legal.model);
+    expect(legal.outputs(1)[0].error).toMatch(/название ИП или ТОО/); // a legal entity names itself, no BIN asked (call 14.12.2026)
+
     const yes = script([{ name: "create_order", args: order() }], "Спасибо, Айгуль!");
     await say("да", yes.model);
     const [o] = await db.select().from(s.orders);
-    expect(o).toMatchObject({ channel: "whatsapp", createdBy: "client", status: "new", subtotal: 24_000, storageFee: 0, total: 24_000, storageRequested: false, commentClient: "Счёт на ИП\nСорта: Strong Love" });
+    expect(o).toMatchObject({ channel: "whatsapp", createdBy: "client", status: "new", subtotal: 24_000, storageFee: 0, total: 24_000, storageRequested: false, commentClient: expect.stringContaining("Сорта: Strong Love") });
+    const [alert] = await db.select().from(s.journal).where(eq(s.journal.action, "Новый заказ"));
+    expect(alert.result).toContain(`Новый заказ ${o.number} от бота в WhatsApp`);
     expect(yes.outputs(1)[0]).toMatchObject({ orderNumber: o.number, total: 24_000, prepayment: 9_600 });
     const out = await db.select().from(s.messages).where(eq(s.messages.direction, "out")).orderBy(asc(s.messages.createdAt));
     expect(out.map((x) => [x.author, x.templateKey])).toEqual([
       ["assistant", null], // «На какую дату…»
+      ["assistant", null], // «Как называется ТОО?»
       ["system", "booking"], // the same booking the site's order gets
       ["assistant", null],
     ]);
@@ -252,6 +323,8 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     expect(out.url).toMatch(/^https:\/\/guldala\.kz\/tulpan\/sorta\?c=[0-9a-f-]{36}$/);
     const { prefill } = await import("./public");
     expect(await prefill(out.url.split("c=")[1])).toMatchObject({ client: { phone: `+${PHONE}` } });
+    // tomorrow at 11 the bot asks whether the order went through, unless the client writes or orders first
+    expect(await conversation()).toMatchObject({ followUpAt: new Date(`${addDays(almatyDay(new Date()), 1)}T11:00:00+05:00`), followUpNote: expect.stringContaining("ссылку на каталог") });
   });
 
   it("in draft mode keeps the answer for Tatiana and offers no create_order", async () => {

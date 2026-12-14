@@ -6,7 +6,7 @@ import { db } from "@/db";
 import { journal, users } from "@/db/schema";
 import { currentUser } from "@/lib/auth";
 
-export const SOURCES = { crm: "CRM", login: "Вход", site: "Сайт", wazzup: "WhatsApp", timer: "Напоминания", error: "Ошибка сервера" } as const;
+export const SOURCES = { crm: "CRM", login: "Вход", site: "Сайт", wazzup: "WhatsApp", timer: "Напоминания", telegram: "Telegram", error: "Ошибка сервера" } as const;
 export type Source = keyof typeof SOURCES;
 type Entry = { source: Source; action: string; actorId?: string | null; details?: Record<string, unknown>; ok: boolean; result?: string; ms?: number };
 

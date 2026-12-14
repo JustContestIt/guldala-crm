@@ -54,22 +54,6 @@ export function ActionForm({
   );
 }
 
-// Puts a ready value into a field of the same form (e.g. «5%» → discount amount); saving stays a separate tap
-export function Preset({ name, value, children }: { name: string; value: number; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      className="btn min-h-9 text-xs"
-      onClick={(e) => {
-        const field = e.currentTarget.form?.elements.namedItem(name);
-        if (field instanceof HTMLInputElement) field.value = String(value);
-      }}
-    >
-      {children}
-    </button>
-  );
-}
-
 // name/value: one form, several one-tap choices (e.g. «Выдано · наличные» / «Выдано · Kaspi»)
 export function Submit({ children, className = "btn-primary", confirm, name, value }: { children: ReactNode; className?: string; confirm?: string; name?: string; value?: string }) {
   const pending = use(Pending);

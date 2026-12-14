@@ -4,7 +4,7 @@ import { CHANNEL_STATE } from "@/integrations/messaging";
 import type { Status } from "@/lib/calc";
 import { almatyDay, dmhm, hm, num, prettyPhone } from "@/lib/format";
 import { currentSeason, stockTable } from "@/services/catalog";
-import { channelInfo, draftClients, wroteNoOrder } from "@/services/messages";
+import { channelInfo, draftClients, waitingManager, wroteNoOrder } from "@/services/messages";
 import { orderList } from "@/services/orders";
 import { lineLabel } from "@/services/settings";
 
@@ -20,12 +20,13 @@ export default async function TodayPage() {
       </p>
     );
   const statuses: Status[] = ["prepaid", "ready", ...(season.settings.issue_on_full_payment_allowed ? (["confirmed"] as const) : [])];
-  const [pickups, stock, channel, wrote, drafts] = await Promise.all([
+  const [pickups, stock, channel, wrote, drafts, waiting] = await Promise.all([
     orderList({ seasonId: season.id, statuses, q: "", pickupDate: almatyDay(new Date()) }),
     stockTable(season.id),
     channelInfo(),
     wroteNoOrder(season.id),
     draftClients(),
+    waitingManager(),
   ]);
   const label = (c: { company: string | null; name: string; phone: string }) => c.company || c.name || prettyPhone(c.phone);
   // a color × type opens into its varieties, each with its own count, as on the Склад (Nikita 12.12.2026)
@@ -45,6 +46,26 @@ export default async function TodayPage() {
           {channel.state ? `${CHANNEL_STATE[channel.state] ?? channel.state} · ${dmhm(channel.stateAt!)}` : "статус неизвестен — проверьте в настройках"}
         </span>
       </Link>
+
+      {/* the bot handed these chats over and keeps quiet there: until someone answers the client, nobody does (14.12.2026) */}
+      {waiting.length > 0 && (
+        <section className="card space-y-2 border-up bg-up-bg">
+          <h2>Ждут менеджера: {waiting.length}</h2>
+          <ul className="divide-y divide-line text-sm">
+            {waiting.map((w) => (
+              <li key={w.id}>
+                <Link href={`/clients/${w.id}#chat`} className="block py-2">
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span className="text-accent underline">{label(w)}</span>
+                    <span className="text-muted">{dmhm(w.at!)}</span>
+                  </span>
+                  {w.reason && <span className="block text-muted">{w.reason}</span>}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {drafts.length > 0 && (
         <section className="card space-y-2">

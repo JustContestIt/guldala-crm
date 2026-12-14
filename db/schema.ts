@@ -267,6 +267,12 @@ export const conversations = pgTable(
     prefillToken: text().unique(), // site link with the client's contacts filled in (spec §14), valid 30 days from prefillTokenAt
     prefillTokenAt: timestamp({ withTimezone: true }),
     assistantMutedAt: timestamp({ withTimezone: true }), // the bot keeps quiet in this chat (spec §19)
+    // the bot handed the chat over and no one from our side has written since: «Ждут менеджера» on «Сегодня» (14.12.2026)
+    handoffAt: timestamp({ withTimezone: true }),
+    handoffReason: text(),
+    // the bot writes again then, once, if the client stays quiet: «подумаю», «отвечу послезавтра», a catalog link (Алиям 14.12.2026)
+    followUpAt: timestamp({ withTimezone: true }),
+    followUpNote: text(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -321,7 +327,7 @@ export const journal = pgTable(
   "journal",
   {
     id: id(),
-    source: text().notNull(), // crm | login | site | wazzup | timer | error
+    source: text().notNull(), // crm | login | site | wazzup | timer | telegram | error
     actorId: uuid().references(() => users.id), // who in the CRM; empty for the site, Wazzup and the server
     action: text().notNull(), // what, in words: «Статус заказа», «Заказ с сайта»
     details: jsonb().$type<Record<string, unknown>>().notNull().default({}), // with what: the form or request, secrets hidden

@@ -27,7 +27,7 @@ export function StatusBadge({ status }: { status: Status }) {
 
 export function Field({ label, children, className = "" }: { label: string; children: React.ReactNode; className?: string }) {
   return (
-    <label className={`block ${className}`}>
+    <label className={`block min-w-0 ${className}`}>
       <span className="label">{label}</span>
       {children}
     </label>

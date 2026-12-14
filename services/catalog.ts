@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db, type Db } from "@/db";
 import { clients, orderItems, orders, priceRules, products, seasons, stockAdjustments, stockPlans } from "@/db/schema";
 import { availableStems, RESERVING, type Rule, type StockInput, type TulipType } from "@/lib/calc";
+import { lineLabel } from "@/lib/colors";
 import type { ProductOpt } from "@/lib/quote";
 
 export type Season = typeof seasons.$inferSelect;
@@ -66,7 +67,7 @@ export async function productOpts(seasonId: string): Promise<ProductOpt[]> {
   const [ps, free] = await Promise.all([tulips(), available(seasonId)]);
   return ps
     .filter((p) => p.isActive)
-    .map((p) => ({ id: p.id, name: p.name, tulipType: p.tulipType as TulipType, packSize: p.packSize, freeStems: free.get(p.id) ?? 0 }));
+    .map((p) => ({ id: p.id, name: p.name, tulipType: p.tulipType as TulipType, packSize: p.packSize, freeStems: free.get(p.id) ?? 0, color: p.color, group: lineLabel(p.color, p.tulipType) }));
 }
 
 // Per color: plan, adjustments, reserved, issued and free stems (settings now, «Сегодня» at stage 3)

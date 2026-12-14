@@ -3,7 +3,7 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser, type User } from "@/lib/auth";
-import { dm } from "@/lib/format";
+import { dm, normalizePhone } from "@/lib/format";
 import { day, hm, int, oneOf, str, uuid, type FormState } from "@/lib/form";
 import { messaging } from "@/integrations/messaging";
 import { CLIENT_TYPES, updateClient, type ClientType } from "@/services/clients";
@@ -38,20 +38,28 @@ export const createOrderAction = logged("Заказ вручную", async (_: F
   const user = await requireUser();
   const start = str(fd, "start");
   if (start !== "hold" && start !== "invoice" && start !== "paid") return { error: "Выберите: бронь, наличные или счёт Kaspi" };
-  if (!str(fd, "email", 200)) return { error: "Укажите почту клиента: на неё придёт подтверждение заказа" }; // review 12.11.2026, П1
+  // the same lines a site order carries in its comment (call 14.12.2026): who the invoice is for and the Kaspi number
+  const kaspi = fd.has("kaspiPhone") ? normalizePhone(str(fd, "kaspiPhone", 30)) : undefined;
+  if (kaspi === null) return { error: "Номер для счёта Kaspi: +7 и 10 цифр" };
+  const company = str(fd, "company", 150);
+  const legal = fd.get("legal") === "legal";
+  if (legal && !company) return { error: "Юр. лицо: укажите название компании" };
   const r = await o.createOrder(
     {
       phone: str(fd, "phone", 30),
       name: str(fd, "name", 100),
-      company: str(fd, "company", 150),
-      email: str(fd, "email", 200),
+      company,
+      email: str(fd, "email", 200), // not required since the call of 14.12.2026: the confirmation also goes by WhatsApp
+      clientType: oneOf(fd, "clientType", Object.keys(CLIENT_TYPES) as ClientType[], "flower_shop"),
       lines: parseLines(str(fd, "lines", 2000)),
       pct: int(fd, "pct"),
       pickupDate: day(fd, "pickupDate"),
       pickupTime: hm(fd, "pickupTime"),
       pickupMethod: oneOf(fd, "pickupMethod", ["self_pickup", "delivery"], "self_pickup"),
       storage: false, // no fridge (review 09.11.2026, С2)
-      commentClient: str(fd, "commentClient", 2000),
+      commentClient: [legal ? `Счёт на юр. лицо «${company}»` : "Счёт на физ. лицо", kaspi && `Счёт Kaspi на номер ${kaspi}`, str(fd, "commentClient", 2000)]
+        .filter(Boolean)
+        .join("\n"),
       commentInternal: str(fd, "commentInternal", 2000),
       channel: oneOf(fd, "channel", ["whatsapp", "instagram", "telegram", "phone", "in_person", "site"], "whatsapp"),
       start,
@@ -156,7 +164,9 @@ export const noShowAction = logged("Не приехал за заказом", as
 export const discountAction = logged("Скидка на заказ", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "id");
-  return id ? reply(await o.setDiscount(id, int(fd, "amount"), str(fd, "reason", 300), actor), "Скидка сохранена") : noOrder;
+  // a sum typed by hand wins over the 1/2/5/10 % chip
+  const amount = str(fd, "custom") ? int(fd, "custom") : int(fd, "amount");
+  return id ? reply(await o.setDiscount(id, amount, str(fd, "reason", 300), actor), "Скидка сохранена") : noOrder;
 });
 
 // Existing lines arrive as qty:<itemId>, additions as parallel addProduct / addPacks lists

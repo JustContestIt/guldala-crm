@@ -1,5 +1,5 @@
 // WhatsApp dialog (spec §3.5, §12): Tatiana previews, edits and sends one message at a time; webhooks bring the rest
-import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { appState, clients, conversations, messages, orderEvents } from "@/db/schema";
 import { normalizePhone } from "@/lib/format";
@@ -61,7 +61,8 @@ export async function sendMessage(input: SendInput, actor: Actor | null, provide
   if (!phone) return { ok: false as const, error: "Телефон: казахстанский номер, +7 и 10 цифр" };
   if (!text) return { ok: false as const, error: "Пустое сообщение" };
 
-  const { conversationId, chatId } = await whatsappConversation(phone);
+  // the manager answered: the chat leaves «Ждут менеджера»
+  const { conversationId, chatId } = await whatsappConversation(phone, actor ? { handoffAt: null } : {});
   const [msg] = await db
     .insert(messages)
     .values({ conversationId, direction: "out", author: actor ? "operator" : "system", text, status: "queued", templateKey: input.templateKey })
@@ -99,9 +100,12 @@ export async function deleteDraft(id: string) {
   return r.length ? { ok: true as const } : { ok: false as const, error: "Черновик уже отправлен или удалён" };
 }
 
-// «Бот молчит» in one chat: set by Tatiana's echo and by handoff, lifted by the button in the client card (spec §19)
+// «Бот молчит» in one chat: set by the manager's echo and by handoff, lifted by the button in the client card (spec §19)
 export async function setAssistantMuted(conversationId: string, muted: boolean) {
-  await db.update(conversations).set({ assistantMutedAt: muted ? new Date() : null }).where(eq(conversations.id, conversationId));
+  await db
+    .update(conversations)
+    .set(muted ? { assistantMutedAt: new Date() } : { assistantMutedAt: null, handoffAt: null })
+    .where(eq(conversations.id, conversationId));
 }
 
 // ——— webhooks (spec §12) ———
@@ -132,7 +136,8 @@ async function storeInbound(m: InMessage, listen: Listen | null): Promise<Inboun
     .onConflictDoNothing({ target: messages.externalMessageId })
     .returning({ id: messages.id, createdAt: messages.createdAt });
   if (!row) return null; // a repeated webhook: stored and answered the first time
-  await db.update(conversations).set({ lastMessageAt: row.createdAt, lastInboundAt: row.createdAt }).where(eq(conversations.id, conversationId));
+  // the client wrote: a follow-up the bot planned is moot (its answer may plan a new one)
+  await db.update(conversations).set({ lastMessageAt: row.createdAt, lastInboundAt: row.createdAt, followUpAt: null }).where(eq(conversations.id, conversationId));
   await hear(row.id, m, listen); // before the bot reads the chat
   return { id: row.id, conversationId, clientId, chatId: m.chatId, type: m.type };
 }
@@ -159,7 +164,7 @@ async function storeEcho(m: InMessage) {
   if (row)
     await db
       .update(conversations)
-      .set({ lastMessageAt: new Date(), assistantMutedAt: sql`coalesce(${conversations.assistantMutedAt}, now())` })
+      .set({ lastMessageAt: new Date(), assistantMutedAt: sql`coalesce(${conversations.assistantMutedAt}, now())`, handoffAt: null })
       .where(eq(conversations.id, conversationId));
 }
 
@@ -246,6 +251,16 @@ export async function wroteNoOrder(seasonId: string) {
       ),
     )
     .orderBy(desc(conversations.lastInboundAt));
+}
+
+// «Ждут менеджера» (14.12.2026): chats the bot handed over that no one from our side has answered yet, oldest first
+export async function waitingManager() {
+  return db
+    .select({ ...who, at: conversations.handoffAt, reason: conversations.handoffReason })
+    .from(conversations)
+    .innerJoin(clients, eq(clients.id, conversations.clientId))
+    .where(isNotNull(conversations.handoffAt))
+    .orderBy(asc(conversations.handoffAt));
 }
 
 // Clients with assistant drafts waiting for «Отправить»

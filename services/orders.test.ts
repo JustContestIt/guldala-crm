@@ -150,6 +150,24 @@ describe.skipIf(!enabled)("orders service", async () => {
     expect(r3.ok).toBe(false);
   });
 
+  it("«без предоплаты»: the manager's order goes straight to «Предоплачен», the bot and the site can't ask for it (call 14.12.2026)", async () => {
+    const r = ok(await o.createOrder({ ...base, pct: 0, start: "hold", lines: [{ productId: pink, qtyPacks: 4 }] }, actor));
+    expect(r.status).toBe("prepaid");
+    expect((await o.createOrder({ ...base, pct: 0, createdBy: "client", lines: [{ productId: pink, qtyPacks: 4 }] }, null)).ok).toBe(false);
+    const { id } = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 4 }] }, actor));
+    expect((await o.setPrepaymentPct(id, 0, null)).ok).toBe(false); // the bot
+    ok(await o.setPrepaymentPct(id, 0, actor));
+    ok(await o.confirmOrder(id, actor));
+    expect(await o.orderStatus(id)).toBe("prepaid"); // no hold to run out
+  });
+
+  it("white is at most 10 % of a client's order; the manager may book more (call 14.12.2026)", async () => {
+    const over = await o.createOrder({ ...base, createdBy: "client", lines: [{ productId: white, qtyPacks: 1 }, { productId: pink, qtyPacks: 4 }] }, null);
+    expect(over).toEqual({ ok: false, error: "Белых в заказе — не больше 10 % от всех цветов: сейчас 30 из 150 шт." });
+    ok(await o.createOrder({ ...base, phone: "+77770000003", createdBy: "client", lines: [{ productId: white, qtyPacks: 1 }, { productId: pink, qtyPacks: 9 }] }, null));
+    ok(await o.createOrder({ ...base, lines: [{ productId: white, qtyPacks: 4 }] }, actor));
+  });
+
   it("prices the whole order by its size, classic and double alike: past 1 000 stems every line is cheaper", async () => {
     const { id } = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 30 }, { productId: white, qtyPacks: 2 }] }, actor));
     const total = async () => (await db.select().from(s.orders).where(eq(s.orders.id, id)))[0].total;

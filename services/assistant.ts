@@ -1,24 +1,25 @@
-// WhatsApp assistant (spec §19): a questionnaire in the manner of assistant/brief-reference.md. It answers from the
+// WhatsApp assistant (spec §19): a sales manager acting by the situations in assistant/restrictions.md. It answers from the
 // knowledge base and books the order; prices, stock and orders come from the CRM services, the model only talks.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { and, desc, eq, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, lte, notInArray, sql } from "drizzle-orm";
 import type { ResponseInputItem } from "openai/resources/responses/responses";
 import { db } from "@/db";
 import { assistantRuns, clients, conversations, messages, orders, type RunStep } from "@/db/schema";
 import { chatAllowed, messaging, type MessagingProvider } from "@/integrations/messaging";
 import { DEFAULT_EFFORT, DEFAULT_MODEL, EFFORTS, respond, type Effort, type Model, type Tool } from "@/integrations/openai";
 import { toCsv } from "@/lib/csv";
-import { almatyDay, dmhm, dmyhm, prettyPhone, tenge } from "@/lib/format";
+import { addDays, almatyDay, dm, dmhm, dmyhm, prettyPhone, tenge } from "@/lib/format";
 import { num, obj, str } from "@/lib/json";
 import { balanceOf, dueOf } from "@/lib/board";
 import { computeQuote, type ProductOpt } from "@/lib/quote";
-import { doublePrice, negotiableFrom, prepayDiscountTerms, whiteMax } from "@/lib/settings";
+import { balanceDue, doublePrice, negotiableFrom, prepayDiscountTerms, whiteMaxPct } from "@/lib/settings";
 import { STATUS_LABEL } from "@/lib/status";
-import { BOT_GREETING } from "@/lib/templates";
+import { BOT_GREETING, BOT_GREETING_KZ } from "@/lib/templates";
 import { currentSeason, productOpts, seasonRules, tulips, type Season } from "./catalog";
 import { sendDraft, type Inbound } from "./messages";
+import { notifyManager, handoffAlert } from "./notify";
 import { markPayReady, paidSql, setPrepaymentPct } from "./orders";
 import { createPrefill, createSiteOrder, seasonCurrent } from "./public";
 import { COLORS, readState, saveState, type Color } from "./settings";
@@ -26,11 +27,23 @@ import { COLORS, readState, saveState, type Color } from "./settings";
 const SETTLE_MS = 5_000; // clients send two or three messages in a row: one answer to all of them
 const MAX_STEPS = 6;
 const ANSWERED = ["text", "image", "audio", "video", "document"]; // a client writing; calls and system notes get no answer
+// who takes over from the bot (call 14.12.2026: Гульзира, not Татьяна); restrictions.md and knowledge.md name her in words
+const MANAGER = { who: "менеджер Гульзира", to: "менеджеру Гульзире" };
+const FOLLOW_UP_HOURS = [10, 19]; // Almaty: the bot writes first only in working hours
 
 export const MODES = ["off", "draft", "auto"] as const;
 export type AssistantSettings = { mode: (typeof MODES)[number]; model: string; effort: Effort };
 
-type Ctx = { season: Season; mode: "draft" | "auto"; clientId: string; conversationId: string; phone: string; acted: boolean; greet: boolean };
+type Ctx = {
+  season: Season;
+  mode: "draft" | "auto";
+  clientId: string;
+  conversationId: string;
+  phone: string;
+  acted: boolean;
+  greet: { text: string; first: boolean } | null; // the CRM's hello before the bot's text
+  followUp: string | null; // the bot writes first: what it agreed to come back to
+};
 type Args = Record<string, unknown>;
 
 // ——— tools: strict JSON schemas (every field required, null = not known) ———
@@ -74,13 +87,12 @@ const TOOLS: Tool[] = [
       pickupDate: nullable("string", "дата вывоза ГГГГ-ММ-ДД"),
       pickupTime: nullable("string", "время вывоза ЧЧ:ММ"),
       pickupMethod: { type: "string", enum: ["self_pickup", "delivery"], description: "самовывоз с теплицы или доставка (Яндекс Доставка, стоимость по договорённости с продавцом)" },
-      legalType: { type: "string", enum: ["ip", "too", "person"], description: "счёт на ИП, на ТОО или на физическое лицо" },
-      bin: nullable("string", "БИН ТОО, 12 цифр"),
-      orgName: nullable("string", "название ТОО"),
-      comment: nullable("string", "пожелания по сортам и прочее для Татьяны"),
+      legalType: { type: "string", enum: ["person", "ip", "too"], description: "на кого заказ: физическое лицо, ИП или ТОО" },
+      orgName: nullable("string", "название ИП или ТОО; для физического лица null"),
+      comment: nullable("string", "пожелания по сортам и прочее для менеджера"),
     }),
   },
-  { name: "order_link", description: "Ссылка на каталог с фото, где клиент соберёт заказ сам; его контакты подставятся.", parameters: object({}) },
+  { name: "order_link", description: "Ссылка на каталог с фото, где клиент соберёт заказ сам; его контакты подставятся. Если клиент замолчит, завтра бот сам спросит, получилось ли.", parameters: object({}) },
   {
     name: "ready_to_pay",
     description:
@@ -93,8 +105,17 @@ const TOOLS: Tool[] = [
   {
     name: "handoff",
     description:
-      "Передать чат Татьяне: скидки, доставка, сроки, просьба позвать человека, жалоба, изменение или отмена оформленного заказа, возврат, факт о хозяйстве, которого нет в базе знаний. Не для помощи с выбором, не для вопросов о цветах, ценах и заказе и не для предоплаты (ready_to_pay). После вызова бот в этом чате молчит.",
-    parameters: object({ reason: { type: "string", description: "о чём клиент спрашивает — коротко, для Татьяны" } }),
+      `Передать чат ${MANAGER.to}: скидки, доставка, сроки, просьба позвать человека, жалоба, изменение или отмена оформленного заказа, возврат, факт о хозяйстве, которого нет в базе знаний. Не для помощи с выбором, не для вопросов о цветах, ценах и заказе и не для предоплаты (ready_to_pay). После вызова бот в этом чате молчит.`,
+    parameters: object({ reason: { type: "string", description: "о чём клиент спрашивает — коротко, для менеджера" } }),
+  },
+  {
+    name: "follow_up",
+    description:
+      "Написать клиенту снова, если он замолчит: «подумаю», «посоветуюсь», «отвечу послезавтра», «позже напишу». Один раз на паузу; не после отказа и не после handoff. Клиент напишет раньше — напоминание снимется само.",
+    parameters: object({
+      date: nullable("string", "когда написать, ГГГГ-ММ-ДД: день, который назвал клиент; null — завтра"),
+      note: { type: "string", description: "о чём договорились и с чего продолжить — коротко, для себя" },
+    }),
   },
 ];
 
@@ -117,6 +138,7 @@ const day = (v: unknown) => {
   const s = str(v, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
 };
+const at11 = (d: string) => new Date(`${d}T11:00:00+05:00`); // a follow-up goes at 11:00 Almaty that day
 // the CRM's shortage text has numbers; the client hears only that there isn't that much
 const wordsOnly = (s: string) => s.replace(/ — свободно \d+ пач\., запрошено \d+/g, ": столько нет в наличии");
 
@@ -125,7 +147,7 @@ const WORD = { many: "много", few: "мало", none: "нет" } as const;
 const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
   async stock_and_prices() {
     const sc = await seasonCurrent();
-    if (!sc) return { error: "Сезона нет — передай вопрос Татьяне" };
+    if (!sc) return { error: `Сезона нет — передай вопрос ${MANAGER.to}` };
     const names = new Map((await tulips()).map((p) => [p.id, p.name]));
     const today = almatyDay(new Date());
     const until = sc.priceGrid.map((g) => g.periodEnd).filter((e) => e >= today).sort()[0] ?? null; // today's period
@@ -135,7 +157,7 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
       products: sc.stock.map((x) => {
         const product = names.get(x.productId) ?? "";
         const varieties = x.varieties.some((v) => v !== product) ? { varieties: x.varieties } : {};
-        return { product, color: COLORS[x.color as Color] ?? x.color, type: x.type === "double" ? "махровый" : "классический", ...varieties, stock: WORD[x.status as keyof typeof WORD] };
+        return { product, color: COLORS[x.color as Color] ?? x.color, type: x.type === "double" ? "пионовидный" : "классический", ...varieties, stock: WORD[x.status as keyof typeof WORD] };
       }),
       // the classic's price by the whole order's size (27.11.2026); a double has its own, fixed (09.12.2026)
       pricePerStemToday: sc.priceGrid.filter((g) => g.periodEnd === until).map((g) => ({ fromStems: g.minStems, price: g.pricePerStem })),
@@ -157,15 +179,16 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
       total: q.total,
       prepaymentPct: pct,
       prepayment: q.prepayment,
-      restOnPickup: q.total - q.prepayment,
+      rest: q.total - q.prepayment,
+      restDue: balanceDue(s.settings), // the rest is paid by this day (call 14.12.2026); null — at pickup
       priceValidUntil: q.priced.validUntil,
       problems: [
         ...l.unknown,
         ...(a.pickupDate && !date ? ["Дата вывоза — в виде ГГГГ-ММ-ДД"] : []),
         ...q.problems,
         ...q.shortages.map(wordsOnly),
-        ...(q.priced.missing ? ["Нет цены на сегодня — передай вопрос Татьяне"] : []),
-        ...(q.negotiable ? [`От ${negotiableFrom(s.settings)} шт цена договорная — заказ не оформляй, передай Татьяне (handoff)`] : []),
+        ...(q.priced.missing ? [`Нет цены на сегодня — передай вопрос ${MANAGER.to}`] : []),
+        ...(q.negotiable ? [`От ${negotiableFrom(s.settings)} шт цена договорная — заказ не оформляй, передай ${MANAGER.to} (handoff)`] : []),
       ],
     };
   },
@@ -183,16 +206,14 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
     const l = lines(a.items, await productOpts(c.season.id));
     const pickupDate = day(a.pickupDate);
     const pickupTime = str(a.pickupTime, 5);
-    const legalType = a.legalType === "too" || a.legalType === "person" ? a.legalType : "ip";
-    const bin = str(a.bin, 20).replace(/\D/g, "");
-    const orgName = str(a.orgName, 150).replace(/^ТОО\s*/i, "").replace(/^[«"“]+|[»"”]+$/g, ""); // the comment adds «ТОО «…»» itself
+    const legalType = a.legalType === "too" || a.legalType === "ip" ? a.legalType : "person";
+    const orgName = str(a.orgName, 150).replace(/^(ТОО|ИП)\s*/i, "").replace(/^[«"“]+|[»"”]+$/g, ""); // the comment adds «ТОО «…»» itself
     const missing = [
       !cl.name && "имя (сохрани через update_client)",
       !l.lines.length && "состав",
       !pickupDate && "дата вывоза",
       !pickupTime && "время вывоза",
-      legalType === "too" && bin.length !== 12 && "БИН ТОО (12 цифр)",
-      legalType === "too" && !orgName && "название ТОО",
+      legalType !== "person" && !orgName && "название ИП или ТОО",
     ].filter(Boolean);
     if (l.unknown.length || missing.length)
       return { error: [...l.unknown, missing.length ? `Не хватает: ${missing.join(", ")}` : ""].filter(Boolean).join(". ") + ". Заказ не оформлен — спроси у клиента." };
@@ -204,7 +225,7 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
         pickupSlot: pickupTime,
         pickupMethod: a.pickupMethod === "delivery" ? "delivery" : "self_pickup",
         storage: false, // no fridge (review 09.11.2026, С2)
-        client: { company: cl.company ?? "", name: cl.name, phone: c.phone, legalType, bin, orgName },
+        client: { company: cl.company ?? "", name: cl.name, phone: c.phone, legalType, bin: "", orgName },
         comment: str(a.comment, 1000),
         prefillToken: "",
       },
@@ -216,14 +237,29 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
       orderNumber: r.orderNumber,
       total: r.total,
       prepayment: r.prepaymentAmount,
-      status: r.holdUntil ? `бронь до ${dmhm(r.holdUntil)}` : "ждёт подтверждения Татьяны",
+      status: r.holdUntil ? `бронь до ${dmhm(r.holdUntil)}` : "ждёт подтверждения менеджера",
       sent: "Клиенту уже ушло подтверждение с номером и составом — не повторяй его",
     };
   },
 
   async order_link(_, c) {
     const r = await createPrefill(c.phone);
-    return r.ok ? { url: r.url } : { error: r.error };
+    if (!r.ok) return { error: r.error };
+    // gone quiet after the link: tomorrow the bot asks whether the order went through (Алиям 14.12.2026), unless a date is agreed
+    if (!c.followUp)
+      await db
+        .update(conversations)
+        .set({ followUpAt: at11(addDays(almatyDay(new Date()), 1)), followUpNote: "Давал ссылку на каталог: узнай, получилось ли оформить заказ, нужна ли помощь" })
+        .where(and(eq(conversations.id, c.conversationId), isNull(conversations.followUpAt)));
+    return { url: r.url };
+  },
+
+  async follow_up(a, c) {
+    const today = almatyDay(new Date());
+    const date = day(a.date) ?? addDays(today, 1);
+    if (date <= today || date > addDays(today, 14)) return { error: "Дата — с завтрашнего дня и не дальше двух недель" };
+    await db.update(conversations).set({ followUpAt: at11(date), followUpNote: str(a.note, 300) }).where(eq(conversations.id, c.conversationId));
+    return { done: `Напишешь клиенту ${dm(date)}, если он не вернётся раньше. Скажи ему об этом коротко.` };
   },
 
   // The invoice is the manager's (10.12.2026): the bot only marks the order «клиент готов оплатить» on the board
@@ -237,7 +273,7 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
     if (!o) return { error: "У клиента нет заказа с таким номером — номер возьми из контекста" };
     if (a.prepaymentPct != null && num(a.prepaymentPct) !== o.pct) {
       const r = await setPrepaymentPct(o.id, num(a.prepaymentPct), null);
-      if (!r.ok) return { error: `${r.error}. Процент не изменён — назови клиенту причину или передай вопрос Татьяне (handoff)` };
+      if (!r.ok) return { error: `${r.error}. Процент не изменён — назови клиенту причину или передай вопрос ${MANAGER.to} (handoff)` };
     }
     const r = await markPayReady(o.id);
     if (!r.ok) return { error: r.error };
@@ -249,16 +285,21 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
 
   async handoff(a, c) {
     const reason = str(a.reason, 300) || "без причины";
-    await db.update(conversations).set({ assistantMutedAt: new Date() }).where(eq(conversations.id, c.conversationId));
-    // Tatiana's note: the client card and the server log until the Telegram bot (stage H)
-    const note = `${dmhm(new Date())} бот передал Татьяне: ${reason}`;
+    await db
+      .update(conversations)
+      .set({ assistantMutedAt: new Date(), handoffAt: new Date(), handoffReason: reason, followUpAt: null })
+      .where(eq(conversations.id, c.conversationId));
+    // the manager's note in the client card, «Ждут менеджера» on «Сегодня» and a Telegram alert (14.12.2026)
+    const note = `${dmhm(new Date())} бот передал менеджеру: ${reason}`;
     await db
       .update(clients)
       .set({ notes: sql`concat_ws(E'\n', nullif(${clients.notes}, ''), ${note}::text)` })
       .where(eq(clients.id, c.clientId));
     console.log(`[assistant] handoff ${prettyPhone(c.phone)}: ${reason}`);
+    const [cl] = await db.select({ id: clients.id, name: clients.name, company: clients.company, phone: clients.phone }).from(clients).where(eq(clients.id, c.clientId));
+    await notifyManager("Бот передал чат", handoffAlert(cl, reason));
     c.acted = true;
-    return { done: "Чат передан Татьяне, дальше бот здесь молчит. Напиши клиенту одной фразой, что передал вопрос Татьяне и она ответит." };
+    return { done: `Чат передан ${MANAGER.to}, дальше бот здесь молчит. Напиши клиенту одной фразой на его языке: «Передал ваш вопрос ${MANAGER.to} — она ответит вам».` };
   },
 };
 
@@ -270,7 +311,7 @@ async function tool(name: string, args: string, c: Ctx): Promise<{ result: unkno
     return { result: await run(obj(JSON.parse(args)), c) };
   } catch (e) {
     console.error(`[assistant] ${name} failed:`, e);
-    return { result: { error: "Сбой CRM — извинись и передай вопрос Татьяне (handoff)" }, crash: e instanceof Error ? e.message : String(e) };
+    return { result: { error: `Сбой CRM — извинись и передай вопрос ${MANAGER.to} (handoff)` }, crash: e instanceof Error ? e.message : String(e) };
   }
 }
 
@@ -300,18 +341,19 @@ async function instructions(season: Season) {
     `- Пачка — ${s.pack_size} шт. Минимальный заказ — ${s.min_order_stems} шт ${s.min_order_scope === "total" ? "в сумме по заказу" : "каждого цвета"}.`,
     `- Предоплата — от ${s.prepayment_min_pct} до ${s.prepayment_max_pct} %, шаг ${s.prepayment_step} %.`,
     `- Без предоплаты бронь держится ${s.hold_days} дн. Цена фиксируется ${s.price_lock_on === "prepaid" ? "при предоплате" : "при подтверждении брони"}.`,
-    `- Каждый заказ Татьяна проверяет и подтверждает сама; до подтверждения товар не отложен.`,
-    `- Цена за штуку одна при любой предоплате. ${doublePrice(s) ? `Махровые (пионовидные) стоят ${doublePrice(s)} ₸ за штуку при любом объёме. Цена классических` : "Цена классических и махровых одна и"} зависит от размера всего заказа, классические и махровые считаются вместе: чем больше штук, тем ниже (сетка — stock_and_prices).${whiteMax(s) ? ` Белых в одном заказе — не больше ${whiteMax(s)} шт.` : ""}${negotiableFrom(s) ? ` От ${negotiableFrom(s)} шт цена договорная — это решает Татьяна (handoff).` : ""}${prepayDiscountTerms(s).pct ? ` За 100 % предоплату не позже чем за ${prepayDiscountTerms(s).days} дн. до вывоза — скидка ${prepayDiscountTerms(s).pct} %.` : ""} Это важнее базы знаний.`,
+    `- Каждый заказ менеджер проверяет и подтверждает сам; до подтверждения товар не отложен.`,
+    `- Цена за штуку одна при любой предоплате. ${doublePrice(s) ? `Пионовидные стоят ${doublePrice(s)} ₸ за штуку при любом объёме. Цена классических` : "Цена классических и пионовидных одна и"} зависит от размера всего заказа, классические и пионовидные считаются вместе: чем больше штук, тем ниже (сетка — stock_and_prices).${whiteMaxPct(s) ? ` Белых в одном заказе — не больше ${whiteMaxPct(s)} % от всех цветов.` : ""}${negotiableFrom(s) ? ` От ${negotiableFrom(s)} шт цена договорная — это решает менеджер (handoff).` : ""}${prepayDiscountTerms(s).pct ? ` За 100 % предоплату не позже чем за ${prepayDiscountTerms(s).days} дн. до вывоза — скидка ${prepayDiscountTerms(s).pct} %.` : ""} Это важнее базы знаний.`,
+    ...(balanceDue(s) ? [`- Остаток после предоплаты — до ${dm(balanceDue(s)!)}, не позже.`] : []),
     `- Пик — ${season.peakDate}. Выдача с ${season.pickupFrom} по ${season.pickupTo}, ${s.pickup_hours}${s.peak_hours_from ? `; с ${s.peak_hours_from} — ${s.pickup_hours_peak}` : ""}.`,
   ];
   return [await promptText("restrictions"), await promptText("knowledge"), facts.join("\n")].join("\n\n");
 }
 
 // Where the order's money stands, for the talk about the prepayment (10.12.2026)
-function payState(o: Parameters<typeof dueOf>[0] & { invoice: number }) {
+function payState(o: Parameters<typeof dueOf>[0] & { invoice: number }, due: string | null) {
   const hold = o.holdUntil ? `, бронь до ${dmhm(o.holdUntil)}` : "";
   if (o.status === "new") return `предоплата ${o.prepaymentPct} % — ${tenge(dueOf(o))} не внесена, бронь ещё не подтверждена менеджером`;
-  if (o.status !== "confirmed") return balanceOf(o) > 0 ? `оплачено ${tenge(o.paid)}, остаток при получении ${tenge(balanceOf(o))}` : "оплачен полностью";
+  if (o.status !== "confirmed") return balanceOf(o) > 0 ? `оплачено ${tenge(o.paid)}, остаток ${tenge(balanceOf(o))} ${due ? `до ${dm(due)}` : "при получении"}` : "оплачен полностью";
   return o.invoice ? `счёт Kaspi на ${tenge(o.invoice)} выставлен, ждём оплату${hold}` : `предоплата ${o.prepaymentPct} % — ${tenge(dueOf(o))} не внесена${hold}`;
 }
 
@@ -337,9 +379,16 @@ async function context(c: Ctx) {
   return [
     `Сегодня ${almatyDay(new Date())}.`,
     `Клиент: ${cl.name ? `имя — ${cl.name}` : "имя неизвестно"}, ${cl.company ? `магазин — ${cl.company}` : "магазин неизвестен"}. Телефон известен из чата.`,
-    `Заказы клиента в этом сезоне: ${list.length ? list.map((o) => `${o.number} — ${STATUS_LABEL[o.status]}, ${tenge(o.total)}, ${payState(o)}${o.pickupDate ? `, вывоз ${o.pickupDate}` : ""}`).join("; ") : "нет"}.`,
-    c.mode === "draft" ? "Режим черновиков: ответ сначала проверит Татьяна, create_order недоступен — после «да» дай ссылку order_link или скажи, что Татьяна оформит заказ." : "",
-    c.greet ? `Это первый ответ в чате: перед твоим текстом CRM сама поставит приветствие «${BOT_GREETING}». Не здоровайся и не представляйся. Клиент только поздоровался и ни о чём не спросил — верни пустой текст.` : "",
+    `Заказы клиента в этом сезоне: ${list.length ? list.map((o) => `${o.number} — ${STATUS_LABEL[o.status]}, ${tenge(o.total)}, ${payState(o, balanceDue(c.season.settings))}${o.pickupDate ? `, вывоз ${o.pickupDate}` : ""}`).join("; ") : "нет"}.`,
+    c.mode === "draft" ? `Режим черновиков: ответ сначала проверит менеджер, create_order недоступен — после «да» скажи, что ${MANAGER.who} оформит заказ по этой сводке и пришлёт подтверждение.` : "",
+    c.greet?.first
+      ? `Это первый ответ в чате: перед твоим текстом CRM сама поставит приветствие «${c.greet.text}». Не здоровайся и не представляйся. Клиент только поздоровался и ни о чём не спросил — верни пустой текст.`
+      : c.greet
+        ? `Сегодня ты ещё не писал клиенту: перед твоим текстом CRM сама поставит «${c.greet.text}». Не здоровайся. Клиент только поздоровался — спроси, чем помочь.`
+        : "",
+    c.followUp
+      ? `Клиент замолчал, ты договорился написать ему снова: «${c.followUp}». Напиши первым одно короткое сообщение на языке клиента и продолжи разговор с этого места, без давления. Заказ уже оформлен, клиент отказался или писать не о чем — верни пустой текст.`
+      : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -354,6 +403,26 @@ async function history(conversationId: string): Promise<ResponseInputItem[]> {
     .orderBy(desc(messages.createdAt))
     .limit(30);
   return rows.reverse().map((r) => ({ role: r.direction === "in" ? "user" : "assistant", content: r.text }));
+}
+
+const KAZAKH = /[әғқңөұүһі]/i;
+
+// The CRM's own hello before the bot's text (Алиям 14.12.2026): the full one at the chat's start, a short one with the name
+// on a new Almaty day; in Kazakh when the client's last messages have Kazakh letters, so the answer isn't half Russian
+async function greeting(conversationId: string, clientId: string, past: ResponseInputItem[]) {
+  const [last] = await db
+    .select({ at: messages.createdAt })
+    .from(messages)
+    .where(and(eq(messages.conversationId, conversationId), eq(messages.direction, "out"), notInArray(messages.status, ["draft", "error"])))
+    .orderBy(desc(messages.createdAt))
+    .limit(1);
+  if (last && almatyDay(last.at) === almatyDay(new Date())) return null;
+  const said = past.flatMap((x) => ("role" in x && x.role === "user" && typeof x.content === "string" ? [x.content] : [])).slice(-3);
+  const kz = KAZAKH.test(said.join(" "));
+  if (!last) return { text: kz ? BOT_GREETING_KZ : BOT_GREETING, first: true };
+  const [cl] = await db.select({ name: clients.name }).from(clients).where(eq(clients.id, clientId));
+  const name = cl?.name ? `, ${cl.name}` : "";
+  return { text: kz ? `Сәлеметсіз бе${name}!` : `Здравствуйте${name}!`, first: false };
 }
 
 // Muted, or a newer client message arrived: that message's run answers them all
@@ -378,7 +447,9 @@ function silent(run: Run, why: string) {
 }
 
 async function answer(text: string, m: Inbound, c: Ctx, provider: MessagingProvider, run: Run) {
-  const body = [c.greet && BOT_GREETING, text.trim()].filter(Boolean).join("\n\n");
+  const said = text.trim().replace(/\*\*(.+?)\*\*/g, "*$1*"); // WhatsApp's bold is one star
+  // a hello alone is sent only to open the chat; a new day's short one waits for the bot's text
+  const body = said || c.greet?.first ? [c.greet?.text, said].filter(Boolean).join("\n\n") : "";
   if (!body) return silent(run, "модель не дала текста");
   const why = c.acted ? null : await stale(m); // after an order or a handoff the client hears about it anyway
   if (why) return silent(run, why);
@@ -393,9 +464,10 @@ async function answer(text: string, m: Inbound, c: Ctx, provider: MessagingProvi
   Object.assign(run, sent.ok ? { outcome: "sent" } : { outcome: "error", reason: sent.error });
 }
 
-// A new client message (receiveWebhook) → an answer: a draft for Tatiana or, in `auto`, sent right away.
+// A new client message (receiveWebhook) → an answer: a draft for the manager or, in `auto`, sent right away.
 // Silent when the season's mode is off, the chat is muted, there is no OPENAI_API_KEY or the number isn't a test one.
-export async function replyTo(m: Inbound, deps: { model?: Model; provider?: MessagingProvider; settleMs?: number } = {}) {
+// With followUp the bot writes first (followUps below): m is then the client's last message
+export async function replyTo(m: Inbound, deps: { model?: Model; provider?: MessagingProvider; settleMs?: number; followUp?: string } = {}) {
   const { model = respond, provider = messaging(), settleMs = SETTLE_MS } = deps;
   const [a, season] = await Promise.all([assistantSettings(), currentSeason()]);
   const mode = a.mode;
@@ -410,10 +482,11 @@ export async function replyTo(m: Inbound, deps: { model?: Model; provider?: Mess
     const why = await stale(m);
     if (why) return silent(run, why);
     const past = await history(m.conversationId);
-    // nothing from our side yet (Tatiana, the CRM or the bot): the answer opens with the greeting
-    const greet = !past.some((x) => "role" in x && x.role === "assistant");
-    const c: Ctx = { season, mode, clientId: m.clientId, conversationId: m.conversationId, phone: `+${m.chatId}`, acted: false, greet };
-    const tools = TOOLS.filter((t) => mode === "auto" || t.name !== "create_order");
+    const greet = await greeting(m.conversationId, m.clientId, past);
+    const followUp = deps.followUp ?? null;
+    const c: Ctx = { season, mode, clientId: m.clientId, conversationId: m.conversationId, phone: `+${m.chatId}`, acted: false, greet, followUp };
+    // one follow-up per pause: the one being sent can't book another
+    const tools = TOOLS.filter((t) => (mode === "auto" || t.name !== "create_order") && !(followUp !== null && t.name === "follow_up"));
     const input: ResponseInputItem[] = [{ role: "developer", content: await context(c) }, ...past];
     for (let i = 0; i < MAX_STEPS; i++) {
       const t = Date.now();
@@ -439,6 +512,31 @@ export async function replyTo(m: Inbound, deps: { model?: Model; provider?: Mess
       .values({ ...run, ms: Date.now() - started })
       .catch((e) => console.error(`[assistant] run not journaled, conversation ${m.conversationId}:`, e));
   }
+}
+
+// The 10-minute timer (instrumentation.ts): follow-ups that are due, in working hours. Each is taken off first, so it goes
+// once even if two timers overlap; a muted chat (the manager or a handoff) loses its follow-up
+export async function followUps(now = new Date(), deps: { model?: Model; provider?: MessagingProvider } = {}) {
+  const hour = (now.getUTCHours() + 5) % 24; // Almaty is UTC+5 all year
+  if (hour < FOLLOW_UP_HOURS[0] || hour >= FOLLOW_UP_HOURS[1]) return 0;
+  const due = await db
+    .update(conversations)
+    .set({ followUpAt: null })
+    .where(lte(conversations.followUpAt, now))
+    .returning({ id: conversations.id, clientId: conversations.clientId, chatId: conversations.externalId, note: conversations.followUpNote, mutedAt: conversations.assistantMutedAt });
+  let sent = 0;
+  for (const f of due.filter((x) => !x.mutedAt)) {
+    const [last] = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(eq(messages.conversationId, f.id), eq(messages.direction, "in")))
+      .orderBy(desc(messages.createdAt))
+      .limit(1);
+    if (!last) continue;
+    await replyTo({ id: last.id, conversationId: f.id, clientId: f.clientId, chatId: f.chatId, type: "text" }, { ...deps, settleMs: 0, followUp: f.note || "продолжить разговор" });
+    sent++;
+  }
+  return sent;
 }
 
 export const RUN_FILTERS = ["error", "silent", "handoff"] as const;

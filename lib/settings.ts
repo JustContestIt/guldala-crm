@@ -20,7 +20,8 @@ export type SeasonSettings = {
   full_prepay_min_days: number; // …made at least this many days before pickup
   negotiable_from_stems: number; // from this many flowers in an order the price is agreed by hand, 0 = never (Tatiana 27.11.2026)
   double_price_per_stem: number; // a double (peony-like) tulip costs this at any order size, 0 = by the grid like a classic (Алиям 09.12.2026)
-  white_max_stems: number; // a client's order takes at most this many white flowers, 0 = no limit (Алиям 08.12.2026)
+  white_max_pct: number; // white flowers make at most this % of an order's flowers, 0 = no limit (call 14.12.2026; was a count, Алиям 08.12.2026)
+  balance_due_date: string; // YYYY-MM-DD: the rest after the prepayment is paid by this day, «до 15 февраля, не позже» (call 14.12.2026); "" = at pickup
 };
 
 export const DEFAULT_SETTINGS: SeasonSettings = {
@@ -44,7 +45,8 @@ export const DEFAULT_SETTINGS: SeasonSettings = {
   full_prepay_min_days: 30,
   negotiable_from_stems: 50_000,
   double_price_per_stem: 0,
-  white_max_stems: 0,
+  white_max_pct: 10,
+  balance_due_date: "",
 };
 
 // The 100 % prepayment discount; a season saved before 12.11.2026 has no such keys, the defaults apply
@@ -57,7 +59,17 @@ export const prepayDiscountTerms = (s: SeasonSettings) => ({
 export const negotiableFrom = (s: SeasonSettings) => s.negotiable_from_stems ?? DEFAULT_SETTINGS.negotiable_from_stems;
 // A season saved before 09.12.2026 has neither key: doubles by the grid, no limit on white
 export const doublePrice = (s: SeasonSettings) => s.double_price_per_stem ?? 0;
-export const whiteMax = (s: SeasonSettings) => s.white_max_stems ?? 0;
+// a season saved before 14.12.2026 has neither key: 10 % white, the rest at pickup
+export const whiteMaxPct = (s: SeasonSettings) => s.white_max_pct ?? DEFAULT_SETTINGS.white_max_pct;
+export const balanceDue = (s: SeasonSettings) => s.balance_due_date || null;
+// white stems over the season's share of the order's stems → what to say, else null
+export function whiteOver(lines: { color: string | null; qtyPacks: number; packSize: number }[], s: SeasonSettings) {
+  const pct = whiteMaxPct(s);
+  const stems = (ls: typeof lines) => ls.reduce((a, l) => a + l.qtyPacks * l.packSize, 0);
+  const white = stems(lines.filter((l) => l.color === "white"));
+  const total = stems(lines);
+  return pct > 0 && white * 100 > total * pct ? `Белых в заказе — не больше ${pct} % от всех цветов: сейчас ${white} из ${total} шт.` : null;
+}
 
 // "08:00–18:00" → ["08:00", "18:00"]; null if it isn't a range
 export function parseHours(s: string): [string, string] | null {
@@ -69,7 +81,7 @@ export const hoursFor = (s: SeasonSettings, day: string | null) =>
   day && s.peak_hours_from && day >= s.peak_hours_from ? s.pickup_hours_peak : s.pickup_hours;
 
 export const pctOptions = (s: SeasonSettings) => {
-  const out: number[] = [];
+  const out: number[] = [0]; // 0 = «Без предоплаты», the manager's only (call 14.12.2026)
   for (let p = s.prepayment_min_pct; p <= s.prepayment_max_pct; p += s.prepayment_step) out.push(p);
   return out;
 };

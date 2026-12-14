@@ -8,9 +8,9 @@ import { Field } from "@/components/ui";
 import type { Rule } from "@/lib/calc";
 import { dm, normalizePhone, num, tenge } from "@/lib/format";
 import { computeQuote, type LineState, type ProductOpt } from "@/lib/quote";
-import { hoursFor, negotiableFrom, pctOptions, prepayDiscountTerms, type SeasonSettings } from "@/lib/settings";
+import { balanceDue, hoursFor, negotiableFrom, pctOptions, prepayDiscountTerms, whiteOver, type SeasonSettings } from "@/lib/settings";
 
-type Client = { phone: string; name: string; company: string | null; email: string | null };
+type Client = { phone: string; name: string; company: string | null; email: string | null; clientType: string };
 
 // «Вручную»: the price as Tatiana types, then one of the three ways to book it (review 09.11.2026, К28).
 // Controlled only where the screen reacts while typing: phone → known client, lines / % / date → price and hours
@@ -22,6 +22,7 @@ export function Calculator(p: {
   pickupFrom: string;
   pickupTo: string;
   clients: Client[];
+  types: Record<string, string>; // CLIENT_TYPES: «Цветочный магазин»…
   phone: string;
 }) {
   const s = p.settings;
@@ -29,17 +30,41 @@ export function Calculator(p: {
   const [pct, setPct] = useState(s.prepayment_min_pct);
   const [date, setDate] = useState("");
   const [pay, setPay] = useState<"paid" | "invoice">("paid");
-  const [c, setC] = useState(() => ({ phone: p.phone, name: "", company: "", email: "", ...fill(p.clients, p.phone) }));
+  const [c, setC] = useState(() => ({ phone: p.phone, name: "", company: "", email: "", clientType: "flower_shop", ...fill(p.clients, p.phone) }));
+  const [find, setFind] = useState("");
+  const [legal, setLegal] = useState(false); // «физ. лицо» by default, as on the site (call 14.12.2026)
+  const [kaspiOther, setKaspiOther] = useState(false);
+  const [kaspi, setKaspi] = useState("");
   const known = p.clients.some((x) => x.phone === normalizePhone(c.phone));
   const onPhone = (phone: string) => setC((x) => ({ ...x, phone, ...fill(p.clients, phone, x) }));
   const q = computeQuote({ ...p, lines, pct, date: date || null });
+  const due = balanceDue(s);
+  // the client from the base by name, company or any part of the number (call 14.12.2026): a tap fills the card
+  const f = find.trim().toLowerCase();
+  const digits = f.replace(/\D/g, "");
+  const hits =
+    f.length < 2
+      ? []
+      : p.clients.filter((x) => `${x.name} ${x.company ?? ""}`.toLowerCase().includes(f) || (digits.length >= 3 && x.phone.includes(digits))).slice(0, 6);
+  const pick = (x: Client) => {
+    setC({ phone: x.phone, name: x.name, company: x.company ?? "", email: x.email ?? "", clientType: x.clientType });
+    setFind("");
+  };
 
+  // what is typed is checked while typing, as on the site (call 14.12.2026, photo 3): a wrong number can't make an order
+  const phoneBad = !normalizePhone(c.phone);
+  const kaspiBad = kaspiOther && !normalizePhone(kaspi);
   const warnings = [
     ...q.problems,
     ...(q.priced.missing ? ["Нет цены на сегодня — проверьте сетку"] : []),
     ...q.shortages,
+    ...(phoneBad ? ["Телефон клиента: +7 и 10 цифр, например +7 777 123 45 67"] : []),
+    ...(kaspiBad ? ["Номер для счёта Kaspi: +7 и 10 цифр"] : []),
+    ...(legal && !c.company.trim() ? ["Юр. лицо: укажите название компании"] : []),
   ];
   const ready = q.allColored && !warnings.length;
+  // the site and the bot are refused past it; the manager decides herself, so only a note
+  const white = q.allColored && whiteOver(q.rows.map((r) => ({ color: p.products.find((x) => x.id === r.productId)?.color ?? null, ...r })), s);
 
   return (
     // grid gap, not space-y: the blocks sit inside the display:contents wrapper below, which space-y doesn't reach
@@ -50,38 +75,95 @@ export function Calculator(p: {
         <input type="hidden" name="pct" value={pct} />
 
         <section className="card space-y-3">
-          <Field label="Телефон клиента">
+          <div>
+            <Field label="Клиент из базы: имя, магазин или номер">
+              <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Найти клиента" autoComplete="off" className="input" />
+            </Field>
+            {hits.length > 0 && (
+              <ul className="mt-1 divide-y divide-line overflow-hidden rounded-xl border border-line">
+                {hits.map((x) => (
+                  <li key={x.phone}>
+                    <button type="button" onClick={() => pick(x)} className="block min-h-11 w-full px-3 py-2 text-left hover:bg-mint">
+                      <b>{x.name || "Без имени"}</b>
+                      {x.company && <span className="text-muted"> · {x.company}</span>}
+                      <span className="block text-sm text-muted tabular-nums">{x.phone}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {f.length >= 2 && !hits.length && <p className="mt-1 text-sm text-muted">Не нашли — заполните клиента ниже, он сохранится в базе.</p>}
+          </div>
+          <Field label="Телефон клиента (WhatsApp)">
             <input
               name="phone"
               type="tel"
               inputMode="tel"
-              list="clients"
+              autoComplete="off"
+              maxLength={18}
               value={c.phone}
-              onChange={(e) => onPhone(e.target.value)}
+              onChange={(e) => onPhone(e.target.value.replace(/[^\d+\s()-]/g, ""))}
               placeholder="+7 777 000 00 00"
-              className="input"
+              aria-invalid={!!c.phone && phoneBad}
+              className={`input ${c.phone && phoneBad ? "border-up bg-up-bg" : ""}`}
               required
             />
-            <datalist id="clients">
-              {p.clients.map((x) => (
-                <option key={x.phone} value={x.phone}>
-                  {[x.name, x.company].filter(Boolean).join(", ")}
-                </option>
-              ))}
-            </datalist>
           </Field>
+          {c.phone && phoneBad && <p className="text-sm text-up">Номер: +7 и 10 цифр, например +7 777 123 45 67</p>}
           {known && <p className="text-sm text-accent">Клиент уже есть в базе</p>}
           <div className="grid grid-cols-2 gap-3">
             <Field label="Имя">
               <input name="name" value={c.name} onChange={(e) => setC({ ...c, name: e.target.value })} className="input" />
             </Field>
-            <Field label="Магазин / компания">
+            <Field label={legal ? "Компания (для счёта)" : "Магазин / компания"}>
               <input name="company" value={c.company} onChange={(e) => setC({ ...c, company: e.target.value })} className="input" />
             </Field>
           </div>
-          <Field label="Почта: сюда придёт подтверждение">
-            <input name="email" type="email" inputMode="email" required value={c.email} onChange={(e) => setC({ ...c, email: e.target.value })} className="input" />
-          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Тип клиента">
+              <select name="clientType" value={c.clientType} onChange={(e) => setC({ ...c, clientType: e.target.value })} className="input">
+                {Object.entries(p.types).map(([v, label]) => (
+                  <option key={v} value={v}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Почта, если есть">
+              <input name="email" type="email" inputMode="email" value={c.email} onChange={(e) => setC({ ...c, email: e.target.value })} className="input" />
+            </Field>
+          </div>
+          <div className="flex flex-wrap gap-x-5" role="radiogroup" aria-label="Оформление">
+            {(
+              [
+                [false, "Физ. лицо"],
+                [true, "Юр. лицо (ИП, ТОО)"],
+              ] as const
+            ).map(([v, label]) => (
+              <label key={label} className="flex min-h-11 items-center gap-2">
+                <input type="radio" name="legal" value={v ? "legal" : "person"} checked={legal === v} onChange={() => setLegal(v)} className="size-5" />
+                {label}
+              </label>
+            ))}
+          </div>
+          <label className="flex min-h-11 items-center gap-3">
+            <input type="checkbox" checked={!kaspiOther} onChange={(e) => setKaspiOther(!e.target.checked)} className="size-5" />
+            Счёт Kaspi — на этот же номер
+          </label>
+          {kaspiOther && (
+            <Field label="Номер для счёта Kaspi">
+              <input
+                name="kaspiPhone"
+                type="tel"
+                inputMode="tel"
+                maxLength={18}
+                value={kaspi}
+                onChange={(e) => setKaspi(e.target.value.replace(/[^\d+\s()-]/g, ""))}
+                placeholder="+7 777 000 00 00"
+                className={`input ${kaspi && kaspiBad ? "border-up bg-up-bg" : ""}`}
+              />
+            </Field>
+          )}
         </section>
 
         <LinesEditor lines={lines} onChange={setLines} products={p.products} allowAny prices={q.prices} />
@@ -89,16 +171,17 @@ export function Calculator(p: {
         <section className="card space-y-3">
           <div>
             <span className="label">Предоплата</span>
-            <div className="flex gap-1" role="group" aria-label="Предоплата">
+            {/* «Без предоплаты» on a row of its own: the percents keep their width on a phone */}
+            <div className="grid grid-cols-7 gap-1" role="group" aria-label="Предоплата">
               {pctOptions(s).map((v) => (
                 <button
                   key={v}
                   type="button"
                   onClick={() => setPct(v)}
                   aria-pressed={v === pct}
-                  className={`btn min-h-10 min-w-0 flex-1 px-0 text-xs ${v === pct ? "btn-primary" : ""}`}
+                  className={`btn min-h-10 min-w-0 px-0 text-xs ${v === 0 ? "col-span-7" : ""} ${v === pct ? "btn-primary" : ""}`}
                 >
-                  {v}%
+                  {v ? `${v}%` : "Без предоплаты"}
                 </button>
               ))}
             </div>
@@ -156,18 +239,23 @@ export function Calculator(p: {
             <span className="text-xl font-extrabold">Итого</span>
             <span className="text-3xl font-extrabold tabular-nums">{tenge(q.total)}</span>
           </div>
-          <div className="flex items-baseline justify-between gap-3 rounded-xl bg-mint px-3 py-2 text-accent-dark">
-            <span className="text-lg font-semibold">Предоплата {pct}%</span>
-            <span className="text-2xl font-extrabold tabular-nums">{tenge(q.prepayment)}</span>
-          </div>
+          {pct > 0 && (
+            <div className="flex items-baseline justify-between gap-3 rounded-xl bg-mint px-3 py-2 text-accent-dark">
+              <span className="text-lg font-semibold">Предоплата {pct}%</span>
+              <span className="text-2xl font-extrabold tabular-nums">{tenge(q.prepayment)}</span>
+            </div>
+          )}
           <div className="flex items-baseline justify-between gap-3 px-3">
-            <span className="text-lg font-semibold">Остаток оплаты при выдаче</span>
+            {/* «вторая часть оплаты вносится до 15 февраля, не позже» (call 14.12.2026): the day from the season's settings */}
+            <span className="text-lg font-semibold">
+              {pct ? "Остаток оплаты" : "Оплата"} {due ? `до ${dm(due)}` : "при выдаче"}
+            </span>
             <span className="text-xl font-bold tabular-nums">{tenge(q.total - q.prepayment)}</span>
           </div>
           {q.priced.validUntil && <p className="px-3 font-semibold">Цена действует до {dm(q.priced.validUntil)}</p>}
           {q.negotiable && (
             <p className="px-3 text-sm text-warn">
-              От {num(negotiableFrom(s))} шт цена договорная: здесь цена по сетке, договорённую дайте скидкой на карточке заказа.
+              От {num(negotiableFrom(s))} шт цена договорная: здесь цена по сетке, договорённую дайте скидкой на карточке заказа: 1, 2, 5, 10 % или своей суммой.
             </p>
           )}
           {pct === 100 && !q.discount.pct && prepayDiscountTerms(s).pct > 0 && (
@@ -176,6 +264,8 @@ export function Calculator(p: {
             </p>
           )}
         </div>
+
+        {white && <p className="rounded-xl bg-warn-bg p-3 text-sm text-warn">{white}. Сайт и бот такой заказ не примут; вы можете оформить его сами.</p>}
 
         {warnings.length > 0 && (
           <ul className="space-y-1 rounded-xl bg-warn-bg p-3 text-sm text-warn">
@@ -189,53 +279,67 @@ export function Calculator(p: {
           <p className="text-center text-sm text-muted">Чтобы оформить заказ, выберите цвет в каждой строке</p>
         ) : (
           <div className={`space-y-3 ${ready ? "" : "pointer-events-none opacity-50"}`}>
-            <section className="card space-y-2">
-              <h2>Бронь без предоплаты</h2>
-              <p className="text-sm text-muted">
-                Цветы отложены на {s.hold_days} дн.{s.price_lock_on === "confirmed" && ", цена по сетке сегодняшнего дня держится всю бронь при любом % предоплаты"}. Не внесут
-                предоплату — бронь снимется сама, цветы вернутся на склад.
-              </p>
-              <Submit name="start" value="hold" className="w-full">
-                Оформить бронь
-              </Submit>
-            </section>
-            <section className="card space-y-2">
-              <h2>
-                Предоплата {pct}% · <span className="tabular-nums">{tenge(q.prepayment)}</span>
-              </h2>
-              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Как внесена предоплата">
-                {(
-                  [
-                    ["paid", "Внесено наличными"],
-                    ["invoice", "Выставить счёт Kaspi"],
-                  ] as const
-                ).map(([v, label]) => (
-                  <button
-                    key={v}
-                    type="button"
-                    role="radio"
-                    aria-checked={pay === v}
-                    onClick={() => setPay(v)}
-                    className={`btn min-h-11 px-2 text-sm ${pay === v ? "border-accent bg-mint text-accent-dark" : ""}`}
+            {pct === 0 ? (
+              <section className="card space-y-2">
+                <h2>Без предоплаты</h2>
+                <p className="text-sm text-muted">
+                  Цветы отложены, бронь не снимется сама: заказ сразу встанет в «Предоплачен». Оплата {tenge(q.total)} — {due ? `до ${dm(due)}` : "при выдаче"}.
+                </p>
+                <Submit name="start" value="hold" className="btn-primary w-full">
+                  Создать заказ
+                </Submit>
+              </section>
+            ) : (
+              <>
+                <section className="card space-y-2">
+                  <h2>Бронь без предоплаты</h2>
+                  <p className="text-sm text-muted">
+                    Цветы отложены на {s.hold_days} дн.{s.price_lock_on === "confirmed" && ", цена по сетке сегодняшнего дня держится всю бронь при любом % предоплаты"}. Не внесут
+                    предоплату — бронь снимется сама, цветы вернутся на склад.
+                  </p>
+                  <Submit name="start" value="hold" className="w-full">
+                    Оформить бронь
+                  </Submit>
+                </section>
+                <section className="card space-y-2">
+                  <h2>
+                    Предоплата {pct}% · <span className="tabular-nums">{tenge(q.prepayment)}</span>
+                  </h2>
+                  <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Как внесена предоплата">
+                    {(
+                      [
+                        ["paid", "Внесено наличными"],
+                        ["invoice", "Выставить счёт Kaspi"],
+                      ] as const
+                    ).map(([v, label]) => (
+                      <button
+                        key={v}
+                        type="button"
+                        role="radio"
+                        aria-checked={pay === v}
+                        onClick={() => setPay(v)}
+                        className={`btn min-h-11 px-2 text-sm ${pay === v ? "border-accent bg-mint text-accent-dark" : ""}`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-sm text-muted">
+                    {pay === "paid"
+                      ? "Заказ сразу станет «Предоплачен»."
+                      : `Заказ встанет в «Бронь» с пометкой «Ожидается оплата». Выставьте счёт на ${tenge(q.prepayment)} в приложении Kaspi на номер ${kaspiOther ? "для счёта" : "клиента"}, а когда деньги придут, нажмите в заказе «Оплачено».`}
+                  </p>
+                  <Submit
+                    name="start"
+                    value={pay}
+                    className="btn-primary w-full"
+                    confirm={pay === "paid" ? `Предоплата ${tenge(q.prepayment)} наличными получена?` : undefined}
                   >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-sm text-muted">
-                {pay === "paid"
-                  ? "Заказ сразу станет «Предоплачен»."
-                  : `Заказ встанет в «Бронь» с пометкой «Ожидается оплата». Выставьте счёт на ${tenge(q.prepayment)} в приложении Kaspi на номер клиента, а когда деньги придут, нажмите в заказе «Оплачено».`}
-              </p>
-              <Submit
-                name="start"
-                value={pay}
-                className="btn-primary w-full"
-                confirm={pay === "paid" ? `Предоплата ${tenge(q.prepayment)} наличными получена?` : undefined}
-              >
-                Создать заказ
-              </Submit>
-            </section>
+                    Создать заказ
+                  </Submit>
+                </section>
+              </>
+            )}
           </div>
         )}
 
@@ -248,7 +352,7 @@ export function Calculator(p: {
   );
 }
 
-// A known phone fills the empty fields from the client base
+// A known phone fills the empty fields from the client base, and its type
 function fill(list: Client[], phone: string, now?: { name: string; company: string; email: string }) {
   const k = list.find((x) => x.phone === normalizePhone(phone));
   if (!k) return {};
@@ -256,5 +360,6 @@ function fill(list: Client[], phone: string, now?: { name: string; company: stri
     ...(!now?.name && { name: k.name }),
     ...(!now?.company && { company: k.company ?? "" }),
     ...(!now?.email && { email: k.email ?? "" }),
+    clientType: k.clientType,
   };
 }

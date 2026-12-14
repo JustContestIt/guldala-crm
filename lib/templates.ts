@@ -33,6 +33,7 @@ export type OrderView = {
   pickupTime: string | null;
   pickupMethod: "self_pickup" | "delivery";
   pickupHours: string;
+  balanceDue?: string | null; // YYYY-MM-DD the rest is paid by (call 14.12.2026), none = at pickup
 };
 
 export const ORDER_TEMPLATES = {
@@ -43,6 +44,8 @@ export const ORDER_TEMPLATES = {
 } as const;
 export type OrderTemplate = keyof typeof ORDER_TEMPLATES;
 
+// «вторая часть оплаты вносится до 15 февраля, не позже» (call 14.12.2026), or at pickup when the season names no day
+const rest = (o: OrderView) => (o.balanceDue ? `до ${dmy(o.balanceDue)}, не позже` : "при выдаче");
 const toPay = (balance: number) => (balance > 0 ? `К доплате ${tenge(balance)}` : "Заказ оплачен полностью");
 const byCard = (o: OrderView) => (o.payUrl ? ` Или картой онлайн: ${o.payUrl}` : "");
 // The invoice is issued by the manager once the client says they are ready (10.12.2026): the client answers here, the bot marks the order
@@ -61,13 +64,16 @@ export function orderText(key: OrderTemplate, o: OrderView): string {
         o.discount > 0 && `Скидка ${tenge(o.discount)}.`,
         o.storageFee > 0 && `Холодильник до вывоза: ${o.storageDays} дн. — ${tenge(o.storageFee)}.`,
         booked ? `Итого ${tenge(o.total)}.` : `Итого ${tenge(o.total)}, предоплата ${o.pct} % — ${tenge(o.prepayment)}.`,
-        o.prepaymentDue === 0
-          ? `Принята предоплата ${o.pct} % — ${tenge(o.paid)}. ${o.balance > 0 ? `Остаток оплаты при выдаче — ${tenge(o.balance)}.` : "Заказ оплачен полностью."}`
-          : o.invoice > 0
-            ? `Счёт Kaspi на ${tenge(o.invoice)} (предоплата ${o.pct} %) выставлен на номер ${o.phone}, ожидается оплата. Бронь до ${hold}.`
-            : o.holdUntil
-              ? `Бронь до ${hold}. Чтобы её закрепить, внесите предоплату ${o.pct} % — ${tenge(o.prepaymentDue)}: наличными или по счёту Kaspi на номер ${o.phone}.${byCard(o)} Без предоплаты бронь снимется сама. ${ASK}.`
-              : `Проверим наличие и подтвердим бронь. ${ASK} на номер ${o.phone}.`,
+        o.pct === 0
+          ? `Заказ без предоплаты. ${o.balance > 0 ? `Оплата ${tenge(o.balance)} — ${rest(o)}.` : "Заказ оплачен полностью."}`
+          : o.prepaymentDue === 0
+            ? `Принята предоплата ${o.pct} % — ${tenge(o.paid)}. ${o.balance > 0 ? `Остаток оплаты ${tenge(o.balance)} — ${rest(o)}.` : "Заказ оплачен полностью."}`
+            : o.invoice > 0
+              ? `Счёт Kaspi на ${tenge(o.invoice)} (предоплата ${o.pct} %) выставлен на номер ${o.phone}, ожидается оплата. Бронь до ${hold}.`
+              : o.holdUntil
+                ? `Бронь до ${hold}. Чтобы её закрепить, внесите предоплату ${o.pct} % — ${tenge(o.prepaymentDue)}: наличными или по счёту Kaspi на номер ${o.phone}.${byCard(o)} Без предоплаты бронь снимется сама. ${ASK}.`
+                : `Проверим наличие и подтвердим бронь. ${ASK} на номер ${o.phone}.`,
+        o.prepaymentDue > 0 && o.balanceDue && `Остаток после предоплаты — до ${dmy(o.balanceDue)}, не позже.`,
         pickup
           ? o.pickupMethod === "delivery"
             ? `Доставка ${pickup}: ${DELIVERY_NOTE}.`
@@ -98,6 +104,9 @@ export const seasonOpenText = (year: string, took: string) =>
 // The bot's first words in a chat, word for word (Nikita, 26.10.2026): set before the model's own answer
 export const BOT_GREETING =
   "Здравствуйте! Это Guldala.tulpan, теплица голландских тюльпанов под Алматы.\n\nЗдесь можно узнать цены и наличие сортов, оформить или изменить заказ, задать вопрос об оплате и вывозе. Мы постараемся вам помочь.";
+// the same for a client who writes in Kazakh (Алиям 14.12.2026: one language in an answer); check with a native speaker
+export const BOT_GREETING_KZ =
+  "Сәлеметсіз бе! Бұл Guldala.tulpan, Алматы маңындағы голланд қызғалдақтарының жылыжайы.\n\nМұнда сорттардың бағасы мен қолда барын біліп, тапсырыс беріп немесе оны өзгертіп, төлем мен алып кету туралы сұрақ қоюға болады. Сізге көмектесуге тырысамыз.";
 
 // Broadcast text for one client: «Здравствуйте, {имя}!» → «Здравствуйте, Айгуль!», or «Здравствуйте!» when the name is unknown
 export const BROADCAST_VARS = ["{имя}", "{магазин}"] as const;

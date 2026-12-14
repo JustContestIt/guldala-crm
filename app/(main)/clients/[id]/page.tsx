@@ -15,7 +15,7 @@ import { clientChat } from "@/services/messages";
 
 export const metadata: Metadata = { title: "Клиент" };
 
-const WHO = { client: "Клиент", operator: "Татьяна", system: "CRM", assistant: "Бот" } as const;
+const WHO = { client: "Клиент", operator: "Менеджер", system: "CRM", assistant: "Бот" } as const;
 const SENT = { draft: "черновик", queued: "отправляется", sent: "отправлено", delivered: "доставлено", read: "прочитано", error: "не отправлено" } as const;
 
 export default async function ClientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ msg?: string }> }) {

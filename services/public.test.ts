@@ -85,12 +85,14 @@ describe.skipIf(!enabled)("public API", async () => {
     expect(n.holdUntil).toBeNull();
   });
 
-  it("an ИП without an e-mail: accepted, its name and ИИН/БИН in the comment (client sheet 03.12.2026)", async () => {
-    const client = { company: "", name: "Айгуль", phone: "+77011111114", email: "", legalType: "ip", bin: "123456789012", orgName: "ИП Тестова А.А." };
+  it("a legal entity without an e-mail: accepted, only its name in the comment (call 14.12.2026); the bot's ИП keeps its word", async () => {
+    const client = { company: "", name: "Айгуль", phone: "+77011111114", email: "", legalType: "legal", bin: "", orgName: "ИП Тестова А.А." };
     const res = await post(order([{ productId: pink, packs: 4 }], "+77011111114", { client }), "10.0.0.7");
     expect(res.status).toBe(200);
-    const [o] = await db.select().from(s.orders);
-    expect(o.commentClient).toBe("Счёт на ИП «Тестова А.А.», ИИН/БИН 123456789012");
+    const bot = { ...client, phone: "+77011111115", legalType: "ip" };
+    expect((await post(order([{ productId: pink, packs: 4 }], "+77011111115", { client: bot }), "10.0.0.8")).status).toBe(200);
+    const rows = await db.select().from(s.orders).orderBy(s.orders.createdAt);
+    expect(rows.map((o) => o.commentClient)).toEqual(["Счёт на юр. лицо «ИП Тестова А.А.»", "Счёт на ИП «Тестова А.А.»"]);
   });
 
   it("an invoice for a person and the fridge by the day: in the comment, the total and the order page", async () => {
@@ -167,10 +169,10 @@ describe.skipIf(!enabled)("public API", async () => {
     expect(stock.find((x) => x.productId === pink)!.varieties).toEqual([]);
   });
 
-  it("a double at the season's own price, white up to the order limit for a client (Алиям 09.12.2026)", async () => {
+  it("a double at the season's own price, white at most 10 % of a client's order (call 14.12.2026)", async () => {
     await db
       .update(s.seasons)
-      .set({ settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, double_price_per_stem: 450, white_max_stems: 300 } })
+      .set({ settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, double_price_per_stem: 450, white_max_pct: 10 } })
       .where(eq(s.seasons.id, seasonId));
     const ps = await db
       .insert(s.products)
@@ -183,16 +185,15 @@ describe.skipIf(!enabled)("public API", async () => {
     await db.insert(s.stockPlans).values(ps.map((p) => ({ seasonId, productId: p.id, plannedStems: 3000 })));
 
     const c = (await pub.seasonCurrent())!;
-    expect(c.season.doublePrice).toBe(450);
-    expect(c.stock.find((x) => x.productId === white)).toMatchObject({ maxPacks: 10, limited: true }); // 300 шт of 3 000
-    expect(c.stock.find((x) => x.productId === pink)).toMatchObject({ maxPacks: 100, limited: false });
+    expect(c.season).toMatchObject({ doublePrice: 450, whiteMaxPct: 10 });
+    expect(c.stock.find((x) => x.productId === white)).toMatchObject({ maxPacks: 100 }); // 3 000 stems of 30: no cap on white any more
 
-    const over = await post(order([{ productId: white, packs: 11 }], "+77015550909"), "10.0.9.9"); // its own phone and address: the hourly limit
+    const over = await post(order([{ productId: white, packs: 2 }, { productId: dbl, packs: 9 }], "+77015550909"), "10.0.9.9"); // its own phone and address: the hourly limit
     expect(over.status).toBe(400);
-    expect((await over.json()).error).toMatch(/не больше 300 шт\. белых сортов/);
-    // 300 white + 60 double = 360 stems: the classic by the grid (200 ₸), the double 450 ₸
-    const r = await (await post(order([{ productId: white, packs: 10 }, { productId: dbl, packs: 2 }], "+77015550909"), "10.0.9.9")).json();
-    expect(r.total).toBe(300 * 200 + 60 * 450);
+    expect((await over.json()).error).toMatch(/не больше 10 % от всех цветов: сейчас 60 из 330 шт/);
+    // 30 white + 270 double = 300 stems, white exactly 10 %: the classic by the grid (200 ₸), the double 450 ₸
+    const r = await (await post(order([{ productId: white, packs: 1 }, { productId: dbl, packs: 9 }], "+77015550909"), "10.0.9.9")).json();
+    expect(r.total).toBe(30 * 200 + 270 * 450);
   });
 
   it("pays by card once an acquirer is on (spec §20): «pay now» books a hold, the link, the webhook → prepaid", async () => {

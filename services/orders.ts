@@ -23,7 +23,7 @@ import {
   type TulipType,
 } from "@/lib/calc";
 import { almatyDay, dm, normalizeEmail, normalizePhone, num, prettyPhone, tenge } from "@/lib/format";
-import { doublePrice, hoursFor, negotiableFrom, whiteMax } from "@/lib/settings";
+import { balanceDue, doublePrice, hoursFor, negotiableFrom, whiteOver } from "@/lib/settings";
 import { canMove, PAYABLE, STATUS_LABEL } from "@/lib/status";
 import { paymentProvider, type PayResult } from "@/integrations/payments";
 import type { OrderView } from "@/lib/templates";
@@ -233,6 +233,7 @@ function mutate<T extends object>(orderId: string, fn: (tx: Db, o: Order, season
 const notify = async (orderId: string, from: Status | null, to: Status) => (await import("./confirmations")).notifyOnStatus(orderId, from, to);
 
 const holdFrom = (now: Date, s: Season) => new Date(now.getTime() + s.settings.hold_days * 24 * HOUR);
+const NO_PREPAY_BY_HAND = "Без предоплаты заказ оформляет только менеджер";
 const lockOnConfirm = (s: Season, now: Date) => (s.settings.price_lock_on === "confirmed" ? now : null);
 
 export type NewOrder = {
@@ -251,6 +252,7 @@ export type NewOrder = {
   createdBy?: "client" | "operator"; // client = the site form (spec §14): over-stock is refused, not saved as `new`
   prefillToken?: string | null;
   email?: string;
+  clientType?: (typeof clients.$inferInsert)["clientType"]; // «Вручную» sets it (call 14.12.2026); the site and the bot leave the client's as is
   // Skips «Новый» (review 09.11.2026, К28): hold = «Бронь» for hold_days; invoice = «Бронь» awaiting a Kaspi invoice
   // for the prepayment; paid = the cash prepayment is taken → «Предоплачен» (an operator only)
   start?: "hold" | "invoice" | "paid";
@@ -263,6 +265,7 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
     const email = normalizeEmail(input.email ?? "");
     if (email === undefined) fail("Почта: проверьте адрес, например name@mail.kz");
     if (input.start === "paid" && !actor) fail("Наличные принимает оператор");
+    if (input.pct === 0 && !actor) fail(NO_PREPAY_BY_HAND);
     const season = await currentSeason();
     if (!season || season.status !== "open") fail("Нет открытого сезона — откройте его в настройках");
     const s = season.settings;
@@ -285,9 +288,9 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
     // a bigger order is priced by hand: only Tatiana takes it (Tatiana 27.11.2026)
     if (input.createdBy === "client" && negotiable(s, stemsOf(lines)))
       fail(`От ${num(negotiableFrom(s))} шт цена договорная — напишите нам в WhatsApp`);
-    // white must not go to one buyer (Алиям 08.12.2026): the site and the bot stop at the limit, Tatiana may book more herself
-    if (input.createdBy === "client" && whiteMax(s) > 0 && stemsOf(lines.filter((l) => l.color === "white")) > whiteMax(s))
-      fail(`Из-за высокого спроса в одном заказе можно приобрести не больше ${num(whiteMax(s))} шт. белых сортов`);
+    // white must not go to one buyer (Алиям 08.12.2026), at most 10 % of an order (call 14.12.2026): the site and the bot are refused, the manager may book more herself
+    const white = whiteOver(lines, s);
+    if (input.createdBy === "client" && white) fail(white);
     const priced = priceLines(lines, await seasonRules(season.id), day, {
       offPct: prepayDiscountPct(s, input.pct, day, input.pickupDate),
       doublePrice: doublePrice(s),
@@ -310,13 +313,14 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
 
       const [client] = await tx
         .insert(clients)
-        .values({ phone, name: input.name, company: input.company || null, email, source: "order" })
+        .values({ phone, name: input.name, company: input.company || null, email, source: "order", ...(input.clientType && { clientType: input.clientType }) })
         .onConflictDoUpdate({
           target: clients.phone,
           set: {
             name: sql`coalesce(nullif(excluded.name, ''), ${clients.name})`,
             company: sql`coalesce(excluded.company, ${clients.company})`,
             email: sql`coalesce(excluded.email, ${clients.email})`,
+            ...(input.clientType && { clientType: input.clientType }),
           },
         })
         .returning({ id: clients.id });
@@ -369,6 +373,8 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
           ...(input.prefillToken && { prefill: input.prefillToken }),
         },
       });
+      // a booking without prepayment has nothing to wait for: straight to «Предоплачен», no hold to expire
+      if (input.start === "hold" && input.pct === 0) return { id: o.id, number, status: (await syncPrepaid(tx, o, actor)).status, shortages: short };
       if (input.start !== "invoice" && input.start !== "paid") return { id: o.id, number, status, shortages: short };
       const paid = input.start === "paid";
       const [pay] = await tx
@@ -399,7 +405,8 @@ export const confirmOrder = (orderId: string, actor: Actor) =>
     await checkStock(tx, o, stockLines(await itemRows(tx, o.id)));
     o = await reprice(tx, o, actor);
     const now = new Date();
-    await setStatus(tx, o, "confirmed", actor, { confirmedAt: now, holdUntil: holdFrom(now, season), priceLockedAt: lockOnConfirm(season, now) });
+    o = await setStatus(tx, o, "confirmed", actor, { confirmedAt: now, holdUntil: holdFrom(now, season), priceLockedAt: lockOnConfirm(season, now) });
+    await syncPrepaid(tx, o, actor); // «без предоплаты»: nothing to wait for
   });
 
 // Expired hold back to confirmed: stock again, today's price, a new hold (spec §7)
@@ -425,6 +432,7 @@ export const extendHold = (orderId: string, until: Date, actor: Actor) =>
 export const setPrepaymentPct = (orderId: string, pct: number, actor: Actor | null) =>
   mutate(orderId, async (tx, o, season) => {
     if (!["new", "confirmed"].includes(o.status)) fail("Процент предоплаты меняется только до предоплаты");
+    if (pct === 0 && !actor) fail(NO_PREPAY_BY_HAND);
     if (!isValidPct(pct, season.settings))
       fail(`Предоплата — от ${season.settings.prepayment_min_pct} до ${season.settings.prepayment_max_pct} % с шагом ${season.settings.prepayment_step}`);
     if (pct === o.prepaymentPct) return;
@@ -792,6 +800,7 @@ export function orderView({ order: o, client, items, payments: pays, season, mon
     pickupTime: o.pickupTime,
     pickupMethod: o.pickupMethod,
     pickupHours: hoursFor(season.settings, o.pickupDate),
+    balanceDue: balanceDue(season.settings),
   };
 }
 
