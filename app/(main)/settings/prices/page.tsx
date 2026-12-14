@@ -64,7 +64,7 @@ export default async function PricesPage({ searchParams }: { searchParams: Promi
             <input name="negotiableFrom" inputMode="numeric" defaultValue={negotiableFrom(season.settings)} className="input" />
           </Field>
           <p className="text-sm text-muted">Такой заказ сайт и бот не принимают — клиент пишет вам. 0 — без ограничения.</p>
-          <Field label="Пионовидные (махровые), ₸ за штуку">
+          <Field label="Пионовидные, ₸ за штуку">
             <input name="doublePrice" inputMode="numeric" defaultValue={doublePrice(season.settings)} className="input" />
           </Field>
           <p className="text-sm text-muted">Одна цена при любом объёме заказа. 0 — пионовидные стоят как классические, по сетке ниже.</p>

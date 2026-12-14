@@ -43,7 +43,7 @@ function ProductForm({ p, s, season, next }: { p?: Product; s: Stock; season: Se
       <Field label="Тип">
         <select name="tulipType" className="input" defaultValue={p?.tulipType ?? "classic"}>
           <option value="classic">классический</option>
-          <option value="double">махровый</option>
+          <option value="double">пионовидный</option>
         </select>
       </Field>
       <Field label="Цвет на сайте">
