@@ -69,7 +69,7 @@ describe("confirmationLetter", () => {
 
   it("delivery has its own pickup line; a 100 % discount is named (review 12.11.2026, С3, Ц4)", () => {
     const { text } = letter({ ...order, pickupMethod: "delivery", prepayOff: 10 });
-    expect(text).toContain("Доставка 05.03.2027 10:00: стоимость доставки определяется отдельно, по договорённости с продавцом.");
+    expect(text).toContain("Доставка 05.03.2027 10:00: обсуждаем отдельно с менеджером.");
     expect(text).not.toContain("самовывоз");
     expect(text).toContain("Цены со скидкой 10 % за 100 % предоплату.");
   });

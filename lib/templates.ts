@@ -5,10 +5,11 @@ export type TLine = { name: string; qtyPacks: number; packSize: number; unitPric
 
 // the greenhouse, as clients read it in every message (2GIS: go.2gis.com/OhBXy)
 export const PLACE = "с. Бесагаш, ул. Мамыр, 1";
-// Delivery is by Yandex Delivery, its price agreed with the seller each time (review 12.11.2026, С3)
-export const DELIVERY_NOTE = "стоимость доставки определяется отдельно, по договорённости с продавцом";
+// Delivery is agreed with the manager each time, no price on the site or in messages (Nikita, 14.12.2026)
+export const DELIVERY_NOTE = "обсуждаем отдельно с менеджером";
 
-const line = (l: TLine) => `— ${l.name}, ${l.qtyPacks} пач. × ${l.packSize} шт × ${tenge(l.unitPrice)} = ${tenge(l.lineTotal)}`;
+// WhatsApp formatting: «•» items, *bold* sums and dates, blocks split by an empty line (Nikita 14.12.2026: «не просто кусок текста»)
+const line = (l: TLine) => `• ${l.name}: ${l.qtyPacks} пач. × ${l.packSize} шт × ${tenge(l.unitPrice)} = *${tenge(l.lineTotal)}*`;
 const short = (lines: TLine[]) => lines.map((l) => `${l.name} ${l.qtyPacks} пач.`).join(", ");
 
 export type OrderView = {
@@ -58,30 +59,36 @@ export function orderText(key: OrderTemplate, o: OrderView): string {
       // what happened, not a quote (review 09.11.2026, К31): a hold, an awaited invoice, a prepayment taken; `new` is only received
       const booked = o.prepaymentDue === 0 || !!o.holdUntil;
       const hold = o.holdUntil ? dmyhm(o.holdUntil) : "—";
-      return [
-        booked ? `Подтверждение заказа ${o.number} от Guldala Tulpan, расчёт на ${dmy(o.priceDay)}:` : `Заказ ${o.number} принят.`,
-        ...o.lines.map(line),
-        o.discount > 0 && `Скидка ${tenge(o.discount)}.`,
-        o.storageFee > 0 && `Холодильник до вывоза: ${o.storageDays} дн. — ${tenge(o.storageFee)}.`,
-        booked ? `Итого ${tenge(o.total)}.` : `Итого ${tenge(o.total)}, предоплата ${o.pct} % — ${tenge(o.prepayment)}.`,
+      const paid = o.balance > 0 ? null : "Заказ оплачен полностью.";
+      const money =
         o.pct === 0
-          ? `Заказ без предоплаты. ${o.balance > 0 ? `Оплата ${tenge(o.balance)} — ${rest(o)}.` : "Заказ оплачен полностью."}`
+          ? ["Без предоплаты.", paid ?? `Оплата: *${tenge(o.balance)}*, ${rest(o)}`]
           : o.prepaymentDue === 0
-            ? `Принята предоплата ${o.pct} % — ${tenge(o.paid)}. ${o.balance > 0 ? `Остаток оплаты ${tenge(o.balance)} — ${rest(o)}.` : "Заказ оплачен полностью."}`
-            : o.invoice > 0
-              ? `Счёт Kaspi на ${tenge(o.invoice)} (предоплата ${o.pct} %) выставлен на номер ${o.phone}, ожидается оплата. Бронь до ${hold}.`
-              : o.holdUntil
-                ? `Бронь до ${hold}. Чтобы её закрепить, внесите предоплату ${o.pct} % — ${tenge(o.prepaymentDue)}: наличными или по счёту Kaspi на номер ${o.phone}.${byCard(o)} Без предоплаты бронь снимется сама. ${ASK}.`
-                : `Проверим наличие и подтвердим бронь. ${ASK} на номер ${o.phone}.`,
-        o.prepaymentDue > 0 && o.balanceDue && `Остаток после предоплаты — до ${dmy(o.balanceDue)}, не позже.`,
-        pickup
-          ? o.pickupMethod === "delivery"
-            ? `Доставка ${pickup}: ${DELIVERY_NOTE}.`
-            : `Выдача ${pickup}, самовывоз, ${PLACE}.`
-          : `Дату выдачи согласуем, самовывоз с теплицы, ${PLACE}.`,
+            ? [`Предоплата ${o.pct} %: *${tenge(o.paid)}*, получена.`, paid ?? `Остаток: *${tenge(o.balance)}*, ${rest(o)}`]
+            : [`Предоплата ${o.pct} %: *${tenge(o.prepayment)}*`, `Остаток: *${tenge(o.total - o.prepayment)}*, ${rest(o)}`];
+      const next =
+        o.prepaymentDue === 0
+          ? null
+          : o.invoice > 0
+            ? `Счёт Kaspi на *${tenge(o.invoice)}* (предоплата ${o.pct} %) выставлен на номер ${o.phone}, ждём оплату. Бронь до *${hold}*.`
+            : o.holdUntil
+              ? `Бронь до *${hold}*. Чтобы её закрепить, внесите предоплату ${o.pct} % — *${tenge(o.prepaymentDue)}*: наличными или по счёту Kaspi на номер ${o.phone}.${byCard(o)} Без предоплаты бронь снимется сама.\n${ASK}.`
+              : `Проверим наличие и подтвердим бронь. ${ASK} на номер ${o.phone}.`;
+      return [
+        booked ? `*Подтверждение заказа ${o.number}*\nGuldala Tulpan, цены на ${dmy(o.priceDay)}` : `*Заказ ${o.number} принят*`,
+        [
+          ...o.lines.map(line),
+          o.discount > 0 && `• Скидка: −${tenge(o.discount)}`,
+          o.storageFee > 0 && `• Холодильник до вывоза, ${o.storageDays} дн.: ${tenge(o.storageFee)}`,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        [`Итого: *${tenge(o.total)}*`, ...money].join("\n"),
+        `Получение: ${pickup ? `*${pickup}*` : "дату согласуем"}, ${o.pickupMethod === "delivery" ? `доставка: ${DELIVERY_NOTE}` : `самовывоз: ${PLACE}`}`,
+        next,
       ]
         .filter(Boolean)
-        .join("\n");
+        .join("\n\n");
     }
     case "payment_reminder": {
       const pay =

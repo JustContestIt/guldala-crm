@@ -68,7 +68,8 @@ export function whiteOver(lines: { color: string | null; qtyPacks: number; packS
   const stems = (ls: typeof lines) => ls.reduce((a, l) => a + l.qtyPacks * l.packSize, 0);
   const white = stems(lines.filter((l) => l.color === "white"));
   const total = stems(lines);
-  return pct > 0 && white * 100 > total * pct ? `Белых в заказе — не больше ${pct} % от всех цветов: сейчас ${white} из ${total} шт.` : null;
+  // whites only together with other colours (Nikita 14.12.2026): a whites-only order is 100 % and always over
+  return pct > 0 && white * 100 > total * pct ? `Белые — только вместе с другими цветами, не больше ${pct} % от всех цветов: сейчас ${white} из ${total} шт.` : null;
 }
 
 // "08:00–18:00" → ["08:00", "18:00"]; null if it isn't a range

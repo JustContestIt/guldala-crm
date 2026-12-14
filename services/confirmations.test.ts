@@ -101,10 +101,10 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
 
   it("the manager's invoice (10.12.2026): WhatsApp after the request, the confirmed booking, the invoice issued and the money in", async () => {
     const row = await placed(await site(false));
-    expect((await told()).map(([k, t]) => [k, /Заказ .* принят\.[^]*Готовы внести предоплату\?/.test(t)])).toEqual([["booking", true]]);
+    expect((await told()).map(([k, t]) => [k, /\*Заказ .* принят\*[^]*Готовы внести предоплату\?/.test(t)])).toEqual([["booking", true]]);
 
     expect((await o.confirmOrder(row.id, actor)).ok).toBe(true);
-    expect((await told())[1][1]).toMatch(/Бронь до [^]*внесите предоплату 40 % — 9\s600\s₸[^]*Готовы внести предоплату\?/);
+    expect((await told())[1][1]).toMatch(/Бронь до [^]*внесите предоплату 40 % — \*9\s600\s₸\*[^]*Готовы внести предоплату\?/);
 
     // the client said «готов» to the bot: a mark for the manager, gone once the invoice is recorded
     expect(await o.markPayReady(row.id)).toMatchObject({ ok: true, status: "confirmed", due: 9_600, invoice: 0 });
@@ -114,7 +114,7 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
 
     const invoice = await o.recordPayment(row.id, { amount: 9_600, method: "kaspi_invoice", paid: false, invoiceRef: "", note: "" }, actor);
     expect(invoice).toMatchObject({ ok: true, invoiced: true });
-    expect((await told())[2][1]).toMatch(/Счёт Kaspi на 9\s600\s₸ \(предоплата 40 %\) выставлен на номер/);
+    expect((await told())[2][1]).toMatch(/Счёт Kaspi на \*9\s600\s₸\* \(предоплата 40 %\) выставлен на номер/);
     expect((await db.select().from(s.orders).where(eq(s.orders.id, row.id)))[0].payReadyAt).toBeNull();
     expect(await o.markPayReady(row.id)).toMatchObject({ ok: true, invoice: 9_600 }); // an invoice is already out: nothing to mark
     expect((await db.select().from(s.orders).where(eq(s.orders.id, row.id)))[0].payReadyAt).toBeNull();
@@ -124,7 +124,7 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
     expect(await statusOf(row.id)).toBe("prepaid");
     const all = await told();
     expect(all).toHaveLength(4);
-    expect(all[3][1]).toMatch(/Принята предоплата 40 % — 9\s600\s₸\. Остаток оплаты 14\s400\s₸ — при выдаче\./);
+    expect(all[3][1]).toMatch(/Предоплата 40 %: \*9\s600\s₸\*, получена\.\nОстаток: \*14\s400\s₸\*, при выдаче/);
     expect((await o.markPayReady(row.id)).ok).toBe(false); // nothing is awaited any more
   });
 
