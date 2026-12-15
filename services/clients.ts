@@ -21,7 +21,10 @@ export const CLIENT_SOURCES = { order: "из заказа", inbound_message: "н
 // «Заказали в этом сезоне» / «без заказов»: a live order is anything but expired / cancelled
 export const SEGMENTS = { season: "Заказали в этом сезоне", none: "Без заказов" } as const;
 export type Segment = keyof typeof SEGMENTS;
-export type ClientFilter = { q: string; type?: ClientType | null; seg?: Segment | null; seasonId?: string | null };
+// the list's order, the same in «Выгрузить» (Nikita 15.12.2026); name = by shop or name, the default
+export const SORTS = { name: "По имени", spent: "По сумме", orders: "По числу заказов", last: "По последнему заказу", new: "Новые в базе" } as const;
+export type Sort = keyof typeof SORTS;
+export type ClientFilter = { q: string; type?: ClientType | null; seg?: Segment | null; seasonId?: string | null; sort?: Sort | null };
 
 const live = sql`o.client_id = ${clients.id} and o.status not in ('expired', 'cancelled')`;
 
@@ -31,6 +34,16 @@ const byName = asc(sql`coalesce(nullif(${clients.company}, ''), nullif(${clients
 export async function clientList(f: ClientFilter, limit = 200) {
   const s = f.q.trim();
   const digits = s.replace(/\D/g, "");
+  const spent = sql<number>`coalesce((select sum(o.total) from orders o where ${live}), 0)::int`;
+  const count = sql<number>`(select count(*) from orders o where ${live})::int`;
+  const last = sql<string | null>`(select max(o.created_at) from orders o where ${live})`;
+  const order = {
+    name: [byName],
+    spent: [desc(spent), byName],
+    orders: [desc(count), desc(spent), byName],
+    last: [sql`${last} desc nulls last`, byName],
+    new: [desc(clients.createdAt)],
+  }[f.sort ?? "name"];
   return db
     .select({
       id: clients.id,
@@ -41,9 +54,9 @@ export async function clientList(f: ClientFilter, limit = 200) {
       source: clients.source,
       notes: clients.notes,
       createdAt: clients.createdAt,
-      orders: sql<number>`(select count(*) from orders o where ${live})::int`,
-      spent: sql<number>`coalesce((select sum(o.total) from orders o where ${live}), 0)::int`,
-      lastOrderAt: sql<string | null>`(select max(o.created_at) from orders o where ${live})`,
+      orders: count,
+      spent,
+      lastOrderAt: last,
     })
     .from(clients)
     .where(
@@ -54,8 +67,8 @@ export async function clientList(f: ClientFilter, limit = 200) {
         f.seg === "none" ? sql`not exists (select 1 from orders o where ${live})` : undefined,
       ),
     )
-    .orderBy(byName)
-    .limit(limit); // shortcut: the screen shows the first 200 by name, search narrows; page it past a few thousand clients
+    .orderBy(...order)
+    .limit(limit); // shortcut: the screen shows the first 200 in this order, search narrows; page it past a few thousand clients
 }
 
 export type ClientInput = { phone: string; name: string; company: string; clientType: ClientType; notes: string };
@@ -186,7 +199,7 @@ export async function clientCard(id: string) {
   const [client] = await db.select().from(clients).where(eq(clients.id, id));
   if (!client) return null;
   const list = await db
-    .select({ id: orders.id, number: orders.number, status: orders.status, total: orders.total, packs: packsSql, seasonId: seasons.id, season: seasons.name })
+    .select({ id: orders.id, number: orders.number, status: orders.status, total: orders.total, packs: packsSql, bouquets: orders.bouquets, seasonId: seasons.id, season: seasons.name })
     .from(orders)
     .innerJoin(seasons, eq(seasons.id, orders.seasonId))
     .where(eq(orders.clientId, id))

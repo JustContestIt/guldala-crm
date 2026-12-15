@@ -2,7 +2,7 @@
 // and when the order becomes «Бронь» or «Предоплачен», and again on «Отправить ещё раз». A confirmation, not a receipt; the order page on the site has the rest.
 import type { Status } from "./calc";
 import { dmy, dmyhm, hhmm, num, tenge } from "./format";
-import { DELIVERY_NOTE, PLACE, type OrderView } from "./templates";
+import { DELIVERY_NOTE, PLACE, recipe, type OrderView } from "./templates";
 
 export type LetterOrder = OrderView & {
   name: string;
@@ -53,7 +53,9 @@ export function confirmationLetter(o: LetterOrder): { subject: string; text: str
     ...state,
     "",
     "Состав:",
-    ...o.lines.map((l) => `— ${l.name}: ${l.qtyPacks} пач. × ${l.packSize} шт × ${tenge(l.unitPrice)} = ${tenge(l.lineTotal)}`),
+    ...(o.bouquets
+      ? [`— Букеты: ${o.bouquets.count} шт × ${tenge(o.bouquets.price)} = ${tenge(o.bouquets.count * o.bouquets.price)}`, `  ${recipe(o.lines)}`]
+      : o.lines.map((l) => `— ${l.name}: ${l.qtyPacks} пач. × ${l.packSize} шт × ${tenge(l.unitPrice)} = ${tenge(l.lineTotal)}`)),
     o.discount > 0 && `Скидка: ${tenge(o.discount)}`,
     o.storageFee > 0 && `Холодильник до вывоза: ${tenge(o.storageFee)}`,
     `Итого: ${tenge(o.total)}${booked && !o.invoice ? ` при предоплате ${o.pct} %` : ""}`,
@@ -61,8 +63,8 @@ export function confirmationLetter(o: LetterOrder): { subject: string; text: str
     "",
     pickup,
     "",
-    `Страница заказа, где видно статус и историю: ${o.url}`,
-    "",
+    // the site's order page lists packs: a bouquet order is followed in WhatsApp and with the manager
+    ...(o.bouquets ? [] : [`Страница заказа, где видно статус и историю: ${o.url}`, ""]),
     "Guldala Tulpan",
   ]
     .filter((x) => x !== false)
@@ -91,7 +93,12 @@ function letterHtml(o: LetterOrder, subject: string, state: string[], pickup: st
   const status = ({ new: "Заявка", confirmed: o.invoice ? "Бронь, ждём оплату" : "Забронирован", prepaid: "Предоплачен", ready: "Собран" } as Record<string, string>)[o.status] ?? "";
   const stems = o.lines.reduce((a, l) => a + l.qtyPacks * l.packSize, 0);
   const options = o.status === "confirmed" && !o.invoice; // the % is still to choose: the options are in `state`
-  const items = o.lines
+  const cell = `padding:10px 0;border-top:1px solid ${C.line}`;
+  const items = o.bouquets
+    ? `<tr><td style="${cell};font-size:15px;font-weight:bold">Букеты<br><span style="font-weight:normal;font-size:13px;color:${C.muted}">${esc(recipe(o.lines))}</span></td>` +
+      `<td align="center" style="${cell};font-size:14px;white-space:nowrap">${num(o.bouquets.count)} шт<br><span style="color:${C.muted}">× ${tenge(o.bouquets.price)}</span></td>` +
+      `<td align="right" style="${cell};font-size:15px;font-weight:bold;white-space:nowrap">${tenge(o.bouquets.count * o.bouquets.price)}</td></tr>`
+    : o.lines
     .map(
       (l) =>
         `<tr><td style="padding:10px 0;border-top:1px solid ${C.line};font-size:15px;font-weight:bold">${esc(l.name)}</td>` +
@@ -136,7 +143,7 @@ ${box(rows(money), C.soft)}
 ${o.prepayOff > 0 ? `<p style="margin:8px 0 0;font-size:13px;color:${C.muted}">Цены со скидкой ${o.prepayOff} % за 100 % предоплату.</p>` : ""}
 ${heading("Получение")}
 ${box(rows([["Дата и время", esc(when)], ["Адрес", esc(where)]]))}
-<div style="padding:24px 0 4px;text-align:center">${o.payUrl && !options ? button(o.payUrl, "Оплатить картой", false) : ""}${button(o.url, "Перейти к моему заказу →")}</div>
+<div style="padding:24px 0 4px;text-align:center">${o.payUrl && !options ? button(o.payUrl, "Оплатить картой", false) : ""}${o.bouquets ? "" : button(o.url, "Перейти к моему заказу →")}</div>
 </td></tr>
 <tr><td style="padding:18px 24px 22px;border-top:1px solid ${C.line};font-size:14px;line-height:1.7">
 <b>Остались вопросы? Мы всегда на связи:</b><br>

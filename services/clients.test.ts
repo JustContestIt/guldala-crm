@@ -9,7 +9,7 @@ const enabled = !!process.env.TEST_DATABASE_URL;
 describe.skipIf(!enabled)("clients service", async () => {
   const { db } = await import("@/db");
   const s = await import("@/db/schema");
-  const { lapsedClients } = await import("./clients");
+  const { clientList, clientsCsv, lapsedClients } = await import("./clients");
   const { sendMessage } = await import("./messages");
 
   it("lists last season's clients without a live order this season", async () => {
@@ -60,6 +60,15 @@ describe.skipIf(!enabled)("clients service", async () => {
     ok(await sendMessage({ phone: "+77010000000", text: "Здравствуйте!", templateKey: "season_open" }, null, { ...fakeProvider, send: async () => ({ messageId: "w" }) }));
     const after = await lapsedClients(cur);
     expect(after.rows.map((x) => !!x.writtenAt)).toEqual([true, false]);
+
+    // the list's order is the export's order (Nikita 15.12.2026): live orders only, cancelled ones don't count
+    const names = async (sort: "name" | "spent" | "orders" | "last") => (await clientList({ q: "", sort })).map((x) => x.name).join("");
+    expect(await names("name")).toBe("ABCDE");
+    expect(await names("spent")).toBe("BACED"); // B 48 000, A 36 000, C and E 24 000 by name, D only a cancelled one
+    expect(await names("orders")).toBe("BACED"); // B and A two each (B spent more), C and E one
+    expect(await names("last")).toBe("ECBAD"); // by the newest live order, D has none
+    const csv = clientsCsv(await clientList({ q: "", sort: "orders" }));
+    expect(csv.split("\n").slice(1, 3).map((l) => l.split(/[;,]/)[1])).toEqual(["B", "A"]);
   });
 });
 

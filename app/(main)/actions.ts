@@ -63,6 +63,15 @@ export const createOrderAction = logged("Заказ вручную", async (_: F
       commentInternal: str(fd, "commentInternal", 2000),
       channel: oneOf(fd, "channel", ["whatsapp", "instagram", "telegram", "phone", "in_person", "site"], "whatsapp"),
       start,
+      // corporate bouquets (Nikita 15.12.2026): "id:flowers" of one bouquet, how many, the agreed price of one
+      ...(fd.get("kind") === "bouquets" && {
+        lines: [],
+        bouquet: {
+          count: int(fd, "bouquets"),
+          price: int(fd, "bouquetPrice"),
+          lines: parseLines(str(fd, "bouquetLines", 2000)).map((l) => ({ productId: l.productId, stems: l.qtyPacks })),
+        },
+      }),
     },
     actorOf(user),
   );

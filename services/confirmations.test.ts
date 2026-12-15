@@ -1,6 +1,7 @@
 // Integration: the order confirmation by e-mail (review 09.11.2026, К23, С9, С10) against real Postgres, test-mode mail
 import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { almatyDay } from "@/lib/format";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
 
 const enabled = !!process.env.TEST_DATABASE_URL;
@@ -10,7 +11,7 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
   const s = await import("@/db/schema");
   const pub = await import("./public");
   const o = await import("./orders");
-  const { sendConfirmation, sendReminders } = await import("./confirmations");
+  const { sendConfirmation, sendReminders, sendPickupReminders, sendBalanceReminders, sendExpiredNotices } = await import("./confirmations");
 
   let actor: { id: string; role: "owner" };
   let pink: string;
@@ -147,6 +148,64 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
     const sent = await reminders();
     expect(sent).toHaveLength(1);
     expect(sent[0][1]).toMatch(new RegExp(`^Напоминаем по заказу ${soon.number}: бронь держится до [^]*Предоплата 9\\s600\\s₸`));
+  });
+
+  it("the day before pickup, the rest before the season's day, «Заказ собран» on «На выдачу»: once each", async () => {
+    // days around today in Almaty: the journal of messages is written with the real time
+    const day = (n: number) => almatyDay(new Date(Date.now() + n * 86_400_000));
+    const at = (n: number, hhmm: string) => new Date(`${day(n)}T${hhmm}:00+05:00`);
+    const paid = await placed(await site(false));
+    const owes = await placed(await site(false, "", "+77012222222"));
+    for (const r of [paid, owes]) {
+      expect((await o.confirmOrder(r.id, actor)).ok).toBe(true);
+      expect((await o.recordPayment(r.id, { amount: 9_600, method: "cash", paid: true, invoiceRef: "", note: "" }, actor)).ok).toBe(true);
+    }
+    expect((await o.recordPayment(paid.id, { amount: 14_400, method: "cash", paid: true, invoiceRef: "", note: "" }, actor)).ok).toBe(true);
+    const before = (await told()).length;
+    const kinds = async () => (await told()).slice(before).map(([k]) => k);
+    // both are picked up tomorrow and were made long before
+    await db.update(s.orders).set({ pickupDate: day(1), createdAt: new Date(Date.now() - 30 * 86_400_000) });
+
+    expect(await sendPickupReminders(at(0, "09:50"))).toBe(0); // too early in the day
+    expect(await sendPickupReminders(at(-1, "12:00"))).toBe(0); // two days ahead
+    expect(await sendPickupReminders(at(0, "10:00"))).toBe(2);
+    expect(await sendPickupReminders(at(0, "10:10"))).toBe(0); // told already
+    const pickup = (await told()).filter(([k]) => k === "pickup_reminder");
+    expect(pickup.map(([, t]) => t.split("\n")[0]).sort()).toEqual([`*Завтра выдача заказа ${owes.number}*`, `*Завтра выдача заказа ${paid.number}*`].sort());
+
+    // picked up in 5 days; no day for the rest in the season: nothing. With one in 2 days: from 3 days before it, in the
+    // 10 o'clock hour, only to who owes
+    await db.update(s.orders).set({ pickupDate: day(5) });
+    expect(await sendBalanceReminders(at(0, "10:05"))).toBe(0);
+    await db.update(s.seasons).set({ settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, price_lock_on: "confirmed", balance_due_date: day(2) } });
+    expect(await sendBalanceReminders(at(-2, "10:05"))).toBe(0); // four days before
+    expect(await sendBalanceReminders(at(0, "11:05"))).toBe(0); // past the hour
+    expect(await sendBalanceReminders(at(0, "10:05"))).toBe(1);
+    expect(await sendBalanceReminders(at(1, "10:05"))).toBe(0); // once per order
+    const [, rest] = (await told()).find(([k]) => k === "balance_reminder")!;
+    expect(rest).toMatch(new RegExp(`^Напоминаем по заказу ${owes.number}: остаток оплаты \\*14\\s400\\s₸\\*, до \\d\\d\\.\\d\\d\\.\\d{4}, не позже`));
+
+    expect((await o.markReady(paid.id, actor)).ok).toBe(true);
+    expect((await o.markReady(paid.id, actor)).ok).toBe(false); // already there: no second message
+    expect(await kinds()).toEqual(["pickup_reminder", "pickup_reminder", "balance_reminder", "ready"]);
+  });
+
+  it("«Бронь снята» once after a booking runs out, in the daytime, within a day; not to who booked again", async () => {
+    const at = (h: number) => new Date(`${almatyDay(new Date())}T${String(h).padStart(2, "0")}:30:00+05:00`);
+    const gone = await placed(await site(false));
+    const again = await placed(await site(false, "", "+77012222222"));
+    for (const r of [gone, again]) expect((await o.confirmOrder(r.id, actor)).ok).toBe(true);
+    // both ran out an hour ago; the second client then booked anew
+    await db.update(s.orders).set({ holdUntil: new Date(Date.now() - 3_600_000) });
+    await o.expireHolds();
+    expect((await o.confirmOrder((await placed(await site(false, "", "+77012222222"))).id, actor)).ok).toBe(true);
+
+    expect(await sendExpiredNotices(at(8))).toBe(0); // night and early morning: quiet
+    expect(await sendExpiredNotices(at(12))).toBe(1);
+    expect(await sendExpiredNotices(at(13))).toBe(0); // once
+    const [, text] = (await told()).find(([k]) => k === "hold_expired")!;
+    expect(text).toMatch(new RegExp(`^Бронь по заказу ${gone.number} закончилась: [^]*Хотите забронировать снова\\? Напишите сюда`));
+    expect(await statusOf(again.id)).toBe("expired");
   });
 
   it("no e-mail: nothing goes, and «Отправить ещё раз» says why", async () => {

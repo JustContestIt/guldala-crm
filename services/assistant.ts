@@ -3,14 +3,14 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { and, desc, eq, isNull, lte, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lte, notInArray, sql } from "drizzle-orm";
 import type { ResponseInputItem } from "openai/resources/responses/responses";
 import { db } from "@/db";
-import { assistantRuns, clients, conversations, messages, orders, type RunStep } from "@/db/schema";
+import { assistantRuns, clients, conversations, messages, orderItems, orders, products, type RunStep } from "@/db/schema";
 import { chatAllowed, messaging, type MessagingProvider } from "@/integrations/messaging";
 import { DEFAULT_EFFORT, DEFAULT_MODEL, EFFORTS, respond, type Effort, type Model, type Tool } from "@/integrations/openai";
 import { toCsv } from "@/lib/csv";
-import { addDays, almatyDay, dm, dmhm, dmyhm, prettyPhone, tenge } from "@/lib/format";
+import { addDays, almatyDay, dm, dmhm, dmyhm, numbered, prettyPhone, tenge } from "@/lib/format";
 import { num, obj, str } from "@/lib/json";
 import { balanceOf, dueOf } from "@/lib/board";
 import { computeQuote, type ProductOpt } from "@/lib/quote";
@@ -52,7 +52,7 @@ const object = (properties: Record<string, unknown>) => ({ type: "object", prope
 const nullable = (type: string, description: string) => ({ type: [type, "null"], description });
 const ITEMS = {
   type: "array",
-  description: "Состав: product — точное название товара из stock_and_prices (обычно сорт), packs — пачек",
+  description: "Состав: product — товар из stock_and_prices как там написан («09 Strong Love») или только его номер («09»), packs — пачек",
   items: object({ product: { type: "string" }, packs: { type: "integer" } }),
 };
 const PCT = { type: "integer", description: "% предоплаты: от 40 до 100, шаг 10" };
@@ -61,7 +61,7 @@ const TOOLS: Tool[] = [
   {
     name: "stock_and_prices",
     description:
-      "Наличие по товарам словами (много / мало / нет): product — товар (обычно сорт), color и type — его цвет и тип, varieties — его сорта, если их несколько. Цена за штуку на сегодня при предоплате 40, 60, 80 и 100 %.",
+      "Наличие по товарам словами (много / мало / нет): product — товар (обычно сорт) с номером по каталогу: «09 Strong Love», клиент может назвать сорт номером; color и type — его цвет и тип, varieties — его сорта, если их несколько. Цена за штуку на сегодня при предоплате 40, 60, 80 и 100 %.",
     parameters: object({}),
   },
   {
@@ -126,9 +126,11 @@ function lines(v: unknown, products: ProductOpt[]) {
   const unknown: string[] = [];
   const out = (Array.isArray(v) ? v : []).flatMap((i) => {
     const name = str(obj(i).product, 100);
-    const p = products.find((x) => norm(x.name) === norm(name));
+    // by the name, «09 Strong Love» or the number alone: a client may write «09 — 5 пачек» (15.12.2026)
+    const n = /^\d{1,3}$/.test(name.trim()) ? Number(name) : null;
+    const p = products.find((x) => (n !== null ? x.number === n : [x.name, numbered(x.name, x.number)].some((v) => norm(v) === norm(name))));
     if (p) return [{ key: p.id, packs: num(obj(i).packs) }];
-    unknown.push(`Нет товара «${name}». Есть: ${products.map((x) => x.name).join(", ")}`);
+    unknown.push(`Нет товара «${name}». Есть: ${products.map((x) => numbered(x.name, x.number)).join(", ")}`);
     return [];
   });
   return { lines: out, unknown };
@@ -148,7 +150,7 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
   async stock_and_prices() {
     const sc = await seasonCurrent();
     if (!sc) return { error: `Сезона нет — передай вопрос ${MANAGER.to}` };
-    const names = new Map((await tulips()).map((p) => [p.id, p.name]));
+    const names = new Map((await tulips()).map((p) => [p.id, numbered(p.name, p.number)]));
     const today = almatyDay(new Date());
     const until = sc.priceGrid.map((g) => g.periodEnd).filter((e) => e >= today).sort()[0] ?? null; // today's period
     return {
@@ -156,7 +158,7 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
       // a product is a variety called by its name (12.12.2026): color and type say where it belongs
       products: sc.stock.map((x) => {
         const product = names.get(x.productId) ?? "";
-        const varieties = x.varieties.some((v) => v !== product) ? { varieties: x.varieties } : {};
+        const varieties = x.varieties.some((v) => !product.endsWith(v)) ? { varieties: x.varieties } : {};
         return { product, color: COLORS[x.color as Color] ?? x.color, type: x.type === "double" ? "пионовидный" : "классический", ...varieties, stock: WORD[x.status as keyof typeof WORD] };
       }),
       // the classic's price by the whole order's size (27.11.2026); a double has its own, fixed (09.12.2026)
@@ -376,10 +378,37 @@ async function context(c: Ctx) {
     .where(and(eq(orders.clientId, c.clientId), eq(orders.seasonId, c.season.id), notInArray(orders.status, ["expired", "cancelled"])))
     .orderBy(desc(orders.createdAt))
     .limit(5);
+  // bookings that ran out lately (the client got «Бронь снята», Nikita 15.12.2026): the bot can book the same again
+  const lapsed = await db
+    .select({ id: orders.id, number: orders.number })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.clientId, c.clientId),
+        eq(orders.seasonId, c.season.id),
+        eq(orders.status, "expired"),
+        isNull(orders.bouquets), // bouquets are the manager's
+        gt(orders.holdUntil, new Date(Date.now() - 14 * 86_400_000)),
+      ),
+    )
+    .orderBy(desc(orders.holdUntil))
+    .limit(2);
+  const lapsedItems = lapsed.length
+    ? await db
+        .select({ orderId: orderItems.orderId, name: products.name, number: products.number, packs: orderItems.qtyPacks })
+        .from(orderItems)
+        .innerJoin(products, eq(products.id, orderItems.productId))
+        .where(inArray(orderItems.orderId, lapsed.map((o) => o.id)))
+    : [];
   return [
     `Сегодня ${almatyDay(new Date())}.`,
     `Клиент: ${cl.name ? `имя — ${cl.name}` : "имя неизвестно"}, ${cl.company ? `магазин — ${cl.company}` : "магазин неизвестен"}. Телефон известен из чата.`,
     `Заказы клиента в этом сезоне: ${list.length ? list.map((o) => `${o.number} — ${STATUS_LABEL[o.status]}, ${tenge(o.total)}, ${payState(o, balanceDue(c.season.settings))}${o.pickupDate ? `, вывоз ${o.pickupDate}` : ""}`).join("; ") : "нет"}.`,
+    lapsed.length
+      ? `Снятые брони (предоплату не получили, цветы вернулись в продажу, клиенту написали «Бронь снята»): ${lapsed
+          .map((o) => `${o.number} — ${lapsedItems.filter((i) => i.orderId === o.id).map((i) => `${numbered(i.name, i.number)} ${i.packs} пач.`).join(", ")}`)
+          .join("; ")}. Хочет вернуть — посчитай тот же состав через calculate (наличие и цена сегодняшние) и после «да» оформи новый заказ; старый номер не возобновляется.`
+      : "",
     c.mode === "draft" ? `Режим черновиков: ответ сначала проверит менеджер, create_order недоступен — после «да» скажи, что ${MANAGER.who} оформит заказ по этой сводке и пришлёт подтверждение.` : "",
     c.greet?.first
       ? `Это первый ответ в чате: перед твоим текстом CRM сама поставит приветствие «${c.greet.text}». Не здоровайся и не представляйся. Клиент только поздоровался и ни о чём не спросил — верни пустой текст.`

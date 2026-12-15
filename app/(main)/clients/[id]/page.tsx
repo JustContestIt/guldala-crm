@@ -71,7 +71,7 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
                   <li key={o.id}>
                     <Link href={`/orders/${o.id}`} className="flex items-center justify-between gap-2 py-2 text-sm">
                       <span className="tabular-nums">
-                        {o.number} · {o.packs} пач. · {tenge(o.total)}
+                        {o.number} · {o.bouquets ? `букеты ${o.bouquets} шт` : `${o.packs} пач.`} · {tenge(o.total)}
                       </span>
                       <StatusBadge status={o.status} />
                     </Link>

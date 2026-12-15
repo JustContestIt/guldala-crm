@@ -167,6 +167,13 @@ describe.skipIf(!enabled)("public API", async () => {
     const stock = (await pub.seasonCurrent())!.stock;
     expect(stock.find((x) => x.productId === red)!.varieties).toEqual(["Strong Love", "Royal Virgin"]);
     expect(stock.find((x) => x.productId === pink)!.varieties).toEqual([]);
+
+    // the catalog number with each variety; the PDF's list is every numbered one, off sale too (Nikita 15.12.2026)
+    await db.update(s.products).set({ number: 9, isActive: false }).where(eq(s.products.id, red));
+    const c2 = (await pub.seasonCurrent())!;
+    expect(c2.stock.find((x) => x.productId === red)).toBeUndefined();
+    expect(c2.stock.find((x) => x.productId === pink)).toMatchObject({ number: null });
+    expect(c2.catalog).toEqual([{ number: 9, name: expect.any(String), color: "red", type: "classic", varieties: ["Strong Love", "Royal Virgin"] }]);
   });
 
   it("a double at the season's own price, white at most 10 % of a client's order (call 14.12.2026)", async () => {
@@ -185,7 +192,7 @@ describe.skipIf(!enabled)("public API", async () => {
     await db.insert(s.stockPlans).values(ps.map((p) => ({ seasonId, productId: p.id, plannedStems: 3000 })));
 
     const c = (await pub.seasonCurrent())!;
-    expect(c.season).toMatchObject({ doublePrice: 450, whiteMaxPct: 10 });
+    expect(c.season).toMatchObject({ doublePrice: 450, whiteMaxPct: 10, stockManyAbove: 2000 });
     expect(c.stock.find((x) => x.productId === white)).toMatchObject({ maxPacks: 100 }); // 3 000 stems of 30: no cap on white any more
 
     const over = await post(order([{ productId: white, packs: 2 }, { productId: dbl, packs: 9 }], "+77015550909"), "10.0.9.9"); // its own phone and address: the hourly limit

@@ -228,6 +228,21 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     expect(await runLog({ conversationId: (await conversation()).id })).toHaveLength(5);
   });
 
+  it("a variety by its catalog number: «09 Розовый классический», or «09» alone (15.12.2026)", async () => {
+    await db.update(s.products).set({ number: 9 }).where(eq(s.products.name, "Розовый классический"));
+    const m = script(
+      [{ name: "stock_and_prices", args: {} }],
+      [{ name: "calculate", args: { items: [{ product: "09", packs: 4 }, { product: "09 розовый классический", packs: 1 }], prepaymentPct: 40, pickupDate: null } }],
+      "Посчитал.",
+    );
+    await say("09 — 5 пачек", m.model);
+    expect(m.outputs(1)[0].products.map((p: { product: string }) => p.product)).toContain("09 Розовый классический");
+    expect(m.outputs(2)[0].lines.map((l: { product: string; packs: number }) => [l.product, l.packs])).toEqual([
+      ["09 Розовый классический", 4],
+      ["09 Розовый классический", 1],
+    ]);
+  });
+
   it("«сколько красных?» → stock in words, never in numbers", async () => {
     const m = script([{ name: "stock_and_prices", args: {} }], "Красных много.");
     await say("сколько красных?", m.model);

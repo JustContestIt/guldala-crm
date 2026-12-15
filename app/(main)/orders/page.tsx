@@ -95,9 +95,11 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     );
   const q = sp.q ?? "";
   const closed = sp.closed === "1";
-  const href = (p: Record<string, string>) => `/orders?${new URLSearchParams({ season: season.id, q, closed: closed ? "1" : "", ...p })}`;
+  const bouquets = sp.kind === "bouquets"; // only the corporate bouquets (Nikita 15.12.2026)
+  const href = (p: Record<string, string>) => `/orders?${new URLSearchParams({ season: season.id, q, closed: closed ? "1" : "", kind: bouquets ? "bouquets" : "", ...p })}`;
   const ready = season.settings.ready_status_enabled;
-  const [rows, invoices] = await Promise.all([orderList({ seasonId: season.id, statuses: closed ? [] : BOARD, q }), pendingInvoices(season.id)]);
+  const [listed, invoices] = await Promise.all([orderList({ seasonId: season.id, statuses: closed ? [] : BOARD, q }), pendingInvoices(season.id)]);
+  const rows = bouquets ? listed.filter((r) => r.bouquets !== null) : listed;
   const invoiceOf = new Map(invoices.map((i) => [i.orderId, i]));
   const cols = groupBoard(rows, closed).filter((c) => c.status !== "ready" || ready || c.rows.length);
 
@@ -123,6 +125,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       <form className="flex gap-2">
         <input type="hidden" name="season" value={season.id} />
         {closed && <input type="hidden" name="closed" value="1" />}
+        {bouquets && <input type="hidden" name="kind" value="bouquets" />}
         <input name="q" defaultValue={q} type="search" placeholder="Телефон, имя, магазин, номер" aria-label="Поиск по заказам" className="input" />
         {q && (
           <Link href={href({ q: "" })} className="btn shrink-0">
@@ -132,9 +135,17 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       </form>
 
       {/* on top: under a long board it would never be found (review 09.11.2026, К24) */}
-      <Link href={href({ closed: closed ? "" : "1" })} className="inline-flex rounded-full border border-line bg-white px-3 py-1.5 text-sm">
-        {closed ? "Скрыть истёкшие и отменённые" : "Показать истёкшие и отменённые"}
-      </Link>
+      <div className="flex flex-wrap gap-2">
+        <Link href={href({ closed: closed ? "" : "1" })} className="inline-flex rounded-full border border-line bg-white px-3 py-1.5 text-sm">
+          {closed ? "Скрыть истёкшие и отменённые" : "Показать истёкшие и отменённые"}
+        </Link>
+        <Link
+          href={href({ kind: bouquets ? "" : "bouquets" })}
+          className={`inline-flex rounded-full border px-3 py-1.5 text-sm ${bouquets ? "border-accent bg-accent text-white" : "border-line bg-white"}`}
+        >
+          Только букеты
+        </Link>
+      </div>
 
       <p className="text-xs text-muted">
         Заказ идёт слева направо: кнопка на карточке делает следующий шаг. Карточку можно и перетащить в другую колонку — на телефоне подержите палец.
@@ -179,10 +190,11 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                     <Link href={`/orders/${r.id}`} className="block flex-1">
                       <div className="flex justify-between gap-2 text-muted tabular-nums">
                         <span>{r.number}</span>
-                        <span>{r.packs} пач.</span>
+                        <span>{r.bouquets ? `${r.bouquets} букет.` : `${r.packs} пач.`}</span>
                       </div>
                       <p className="truncate font-semibold">{who(r)}</p>
                       <p className="font-semibold tabular-nums">{tenge(r.total)}</p>
+                      {r.bouquets && <p className="w-fit rounded-md bg-mint px-1.5 text-xs font-semibold text-accent-dark">Корпоративные букеты</p>}
                       {/* the manager's «без предоплаты» order sits in «Предоплачен» unpaid: mark it (Nikita, 14.12.2026) */}
                       {r.prepaymentPct === 0 && <p className="w-fit rounded-md bg-warn-bg px-1.5 text-xs font-semibold text-warn">Без предоплаты</p>}
                       {paidLine(r) && <p className="tabular-nums">{paidLine(r)}</p>}

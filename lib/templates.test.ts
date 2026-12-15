@@ -90,7 +90,17 @@ describe("orderText", () => {
 
   it("pickup reminder says when nothing is left to pay", () => {
     expect(orderText("pickup_reminder", { ...o, balance: 0 })).toContain("Заказ оплачен полностью");
-    expect(orderText("ready", o)).toMatch(/К доплате 42\s000/);
+    const t = orderText("pickup_reminder", o);
+    expect(t).toMatch(/^\*Завтра выдача заказа T-2027-0042\*\n\nПолучение: \*06\.03\.2027 14:30\*, самовывоз: с\. Бесагаш/);
+    expect(t).toContain("• Красный классический: 4 пач.");
+    expect(t).toMatch(/К доплате: \*42\s000\s₸\*, наличными или Kaspi\.$/);
+    expect(orderText("ready", o)).toMatch(/собран и ждёт вас 06\.03\.2027 14:30: [^]*К доплате 42\s000/);
+  });
+
+  it("the balance reminder names the season's day, or the invoice already out", () => {
+    const t = orderText("balance_reminder", { ...o, balance: 25_200, balanceDue: "2027-02-15" });
+    expect(t).toMatch(/остаток оплаты \*25\s200\s₸\*, до 15\.02\.2027, не позже\.\n\nГотовы оплатить\?/);
+    expect(orderText("balance_reminder", { ...o, invoice: 25_200 })).toMatch(/Счёт Kaspi на 25\s200\s₸ выставлен/);
   });
 });
 
@@ -107,6 +117,49 @@ describe("canMove", () => {
     expect(canMove("expired", "cancelled")).toBe(false);
     expect(canMove("issued", "cancelled")).toBe(false);
     expect(canMove("cancelled", "confirmed")).toBe(false);
+  });
+});
+
+describe("corporate bouquets and a booking that ran out (Nikita 15.12.2026)", () => {
+  const base: OrderView = {
+    number: "4829-1573",
+    lines: [
+      { name: "09 Strong Love", qtyPacks: 50, packSize: 10, unitPrice: 0, lineTotal: 0 },
+      { name: "14 Polar Bear", qtyPacks: 50, packSize: 5, unitPrice: 0, lineTotal: 0 },
+    ],
+    discount: 0,
+    storageDays: 0,
+    storageFee: 0,
+    total: 300_000,
+    pct: 0,
+    prepayment: 0,
+    prepaymentDue: 0,
+    balance: 300_000,
+    paid: 0,
+    invoice: 0,
+    priceDay: "2026-12-15",
+    prepayOff: 0,
+    phone: "+77770000001",
+    holdUntil: null,
+    pickupDate: "2027-03-06",
+    pickupTime: null,
+    pickupMethod: "self_pickup",
+    pickupHours: "08:00–23:00",
+  };
+
+  it("a bouquet order is told by bouquets, never by packs", () => {
+    const o = { ...base, bouquets: { count: 50, price: 6_000 } };
+    const t = orderText("booking", o);
+    expect(t).toMatch(/• Букеты: 50 шт × 6\s000\s₸ = \*300\s000\s₸\*\n {2}в каждом 15 тюльпанов: 09 Strong Love × 10, 14 Polar Bear × 5/);
+    expect(t).not.toContain("пач.");
+    expect(orderText("pickup_reminder", o)).toContain("• Букеты: 50 шт, в каждом 15 тюльпанов: 09 Strong Love × 10, 14 Polar Bear × 5");
+  });
+
+  it("«Бронь снята» names the order and asks to book again", () => {
+    const t = orderText("hold_expired", { ...base, lines: [{ name: "09 Strong Love", qtyPacks: 7, packSize: 20, unitPrice: 300, lineTotal: 42_000 }] });
+    expect(t).toBe(
+      "Бронь по заказу 4829-1573 закончилась: предоплату мы не получили, и цветы вернулись в продажу (09 Strong Love 7 пач.).\n\nХотите забронировать снова? Напишите сюда: проверим наличие и оформим заново по сегодняшней цене.",
+    );
   });
 });
 

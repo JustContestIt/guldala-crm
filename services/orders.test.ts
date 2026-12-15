@@ -449,6 +449,36 @@ describe.skipIf(!enabled)("orders service", async () => {
     expect(order.total).toBe(21_600 + 60 * 190);
   });
 
+  it("corporate bouquets: the manager's, an agreed price, flowers off the same stock, no grid and no minimum", async () => {
+    const bouquet = (count: number, price: number, lines: { productId: string; stems: number }[]) => ({ ...base, lines: [], bouquet: { count, price, lines } });
+    expect(await o.createOrder(bouquet(10, 6_000, [{ productId: pink, stems: 10 }]), null)).toMatchObject({ ok: false, error: "Букеты оформляет менеджер" });
+    expect((await o.createOrder(bouquet(10, 6_000, [{ productId: pink, stems: 10 }, { productId: pink, stems: 5 }]), actor)).ok).toBe(false); // twice
+    // red has 150: 10 bouquets × 20 red don't fit, told in pieces
+    expect(await o.createOrder({ ...bouquet(10, 6_000, [{ productId: red, stems: 20 }]), start: "hold" }, actor)).toMatchObject({
+      ok: false,
+      error: "Не хватает: Красный классический — свободно 150 шт, запрошено 200 шт",
+    });
+
+    // 5 bouquets of 10 pink + 5 white: 75 flowers, under the 120 minimum, priced as agreed
+    const { id } = ok(await o.createOrder({ ...bouquet(5, 6_000, [{ productId: pink, stems: 10 }, { productId: white, stems: 5 }]), start: "hold" }, actor));
+    const [order] = await db.select().from(s.orders).where(eq(s.orders.id, id));
+    expect(order).toMatchObject({ status: "confirmed", bouquets: 5, bouquetPrice: 6_000, subtotal: 30_000, total: 30_000 });
+    const items = await db.select().from(s.orderItems).where(eq(s.orderItems.orderId, id));
+    expect(items.map((i) => [i.qtyPacks, i.packSize, i.qtyStems, i.lineTotal]).sort()).toEqual([
+      [5, 10, 50, 0],
+      [5, 5, 25, 0],
+    ]);
+    const free = await available(seasonId);
+    expect([free.get(pink), free.get(white)]).toEqual([3000 - 50, 900 - 25]);
+
+    // another % keeps the agreed price; the composition isn't edited here
+    ok(await o.setPrepaymentPct(id, 100, actor));
+    expect((await db.select().from(s.orders).where(eq(s.orders.id, id)))[0].total).toBe(30_000);
+    expect(await o.editItems(id, { existing: [], added: [{ productId: pink, qtyPacks: 1 }] }, actor)).toMatchObject({ ok: false });
+    const view = o.orderView((await o.orderCard(id))!);
+    expect(view.bouquets).toEqual({ count: 5, price: 6_000 });
+  });
+
   it("sends a template through the provider and logs it", async () => {
     const { id } = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 4 }] }, actor));
     const sent: string[] = [];

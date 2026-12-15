@@ -171,7 +171,9 @@ export function shortages(lines: { productId: string; name: string; qtyStems: nu
   const out: string[] = [];
   for (const [id, w] of want) {
     const free = Math.max(0, available.get(id) ?? 0);
-    if (w.stems > free) out.push(`${w.name} — свободно ${packs(Math.floor(free / w.packSize))}, запрошено ${w.stems / w.packSize}`);
+    // packSize 1: counted in flowers (a bouquet order, Nikita 15.12.2026)
+    if (w.stems > free)
+      out.push(w.packSize === 1 ? `${w.name} — свободно ${free} шт, запрошено ${w.stems} шт` : `${w.name} — свободно ${packs(Math.floor(free / w.packSize))}, запрошено ${w.stems / w.packSize}`);
   }
   return out;
 }

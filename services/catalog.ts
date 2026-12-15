@@ -37,7 +37,7 @@ export const tulips = (d: Db = db) =>
     .select()
     .from(products)
     .where(eq(products.line, "tulpan"))
-    .orderBy(asc(products.sortOrder), asc(products.name));
+    .orderBy(sql`${products.number} asc nulls last`, asc(products.sortOrder), asc(products.name)); // by the catalog number
 
 // Everything availableStems() needs for a season; `exceptOrderId` leaves one order out (when that order is being changed)
 export async function stockInput(seasonId: string, d: Db = db, exceptOrderId?: string): Promise<StockInput> {
@@ -67,7 +67,16 @@ export async function productOpts(seasonId: string): Promise<ProductOpt[]> {
   const [ps, free] = await Promise.all([tulips(), available(seasonId)]);
   return ps
     .filter((p) => p.isActive)
-    .map((p) => ({ id: p.id, name: p.name, tulipType: p.tulipType as TulipType, packSize: p.packSize, freeStems: free.get(p.id) ?? 0, color: p.color, group: lineLabel(p.color, p.tulipType) }));
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      number: p.number,
+      tulipType: p.tulipType as TulipType,
+      packSize: p.packSize,
+      freeStems: free.get(p.id) ?? 0,
+      color: p.color,
+      group: lineLabel(p.color, p.tulipType),
+    }));
 }
 
 // Per color: plan, adjustments, reserved, issued and free stems (settings now, «Сегодня» at stage 3)

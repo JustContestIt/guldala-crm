@@ -1,6 +1,6 @@
 "use client";
 
-import { tenge } from "@/lib/format";
+import { numbered, tenge } from "@/lib/format";
 import { ANY, type LineState, type ProductOpt } from "@/lib/quote";
 
 export function LinesEditor({
@@ -41,7 +41,7 @@ export function LinesEditor({
                   <optgroup key={label} label={label}>
                     {ps.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name} ({label.toLowerCase().replace(" классические", "")}) · свободно {free(p)} пач.
+                        {numbered(p.name, p.number)} ({label.toLowerCase().replace(" классические", "")}) · свободно {free(p)} пач.
                       </option>
                     ))}
                   </optgroup>

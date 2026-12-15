@@ -104,6 +104,7 @@ export const saveProductAction = logged("Товар и остаток", async (_
     varieties: str(fd, "varieties", 500) || (id ? "" : str(fd, "name", 100)),
     isActive: fd.get("isActive") === "on",
     sortOrder: int(fd, "sortOrder"),
+    number: str(fd, "number") ? int(fd, "number") : null, // empty = no number
   });
   if (!r.ok) return { error: r.error };
   // the product's stock in the same form: a new one gets its plan, an existing one an adjustment by the difference

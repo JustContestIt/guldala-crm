@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CHANNEL_STATE } from "@/integrations/messaging";
 import type { Status } from "@/lib/calc";
-import { almatyDay, dmhm, hm, num, prettyPhone } from "@/lib/format";
+import { almatyDay, dmhm, hm, num, numbered, prettyPhone } from "@/lib/format";
 import { currentSeason, stockTable } from "@/services/catalog";
 import { channelInfo, draftClients, waitingManager, wroteNoOrder } from "@/services/messages";
 import { orderList } from "@/services/orders";
@@ -104,7 +104,7 @@ export default async function TodayPage() {
                   {rows.map((r) => (
                     <tr key={r.product.id}>
                       <td className="py-1.5 pl-4">
-                        {r.product.name}
+                        {numbered(r.product.name, r.product.number)}
                         {r.product.varieties && r.product.varieties !== r.product.name && <span className="block text-xs text-muted">{r.product.varieties}</span>}
                       </td>
                       <td className={`py-1.5 text-right tabular-nums ${low(r) ? "text-up" : ""}`}>{num(Math.max(0, r.available))} шт</td>

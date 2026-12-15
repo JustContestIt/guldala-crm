@@ -1,20 +1,37 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { createOrderAction } from "@/app/(main)/actions";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { LinesEditor } from "@/components/LinesEditor";
 import { Field } from "@/components/ui";
-import type { Rule } from "@/lib/calc";
-import { dm, normalizePhone, num, tenge } from "@/lib/format";
+import { prepaymentAmount, shortages, type Rule } from "@/lib/calc";
+import { dm, normalizePhone, num, numbered, tenge } from "@/lib/format";
 import { computeQuote, type LineState, type ProductOpt } from "@/lib/quote";
 import { balanceDue, hoursFor, negotiableFrom, pctOptions, prepayDiscountTerms, whiteOver, type SeasonSettings } from "@/lib/settings";
 
 type Client = { phone: string; name: string; company: string | null; email: string | null; clientType: string };
 
-// «Вручную»: the price as Tatiana types, then one of the three ways to book it (review 09.11.2026, К28).
-// Controlled only where the screen reacts while typing: phone → known client, lines / % / date → price and hours
-export function Calculator(p: {
+// What is typed survives leaving the screen (Алиям 14.12.2026): kept in this browser until the order is created or
+// «Начать заново»
+const DRAFT = "guldala-quote-draft";
+const EXTRA = { time: "", method: "self_pickup", channel: "whatsapp", commentClient: "", commentInternal: "" };
+// corporate bouquets (Nikita 15.12.2026): how many, the agreed price of one, one bouquet's varieties with their flowers
+type Bouquets = { count: number; price: number; lines: { key: string; stems: number }[] };
+type Draft = {
+  kind: "packs" | "bouquets";
+  bq: Bouquets;
+  lines: LineState[];
+  pct: number;
+  date: string;
+  pay: "paid" | "invoice";
+  c: { phone: string; name: string; company: string; email: string; clientType: string };
+  legal: boolean;
+  kaspiOther: boolean;
+  kaspi: string;
+  x: typeof EXTRA;
+};
+type Props = {
   products: ProductOpt[];
   rules: Rule[];
   settings: SeasonSettings;
@@ -24,20 +41,72 @@ export function Calculator(p: {
   clients: Client[];
   types: Record<string, string>; // CLIENT_TYPES: «Цветочный магазин»…
   phone: string;
-}) {
+};
+
+const noSubscribe = () => () => {};
+// The draft is only in this browser, so the form is drawn there, once it is read (the server sends nothing for it).
+// A draft for another client (a client card's «+ Заказ» with ?phone=) is not restored: the new order replaces it
+export function Calculator(p: Props) {
+  const raw = useSyncExternalStore(noSubscribe, () => localStorage.getItem(DRAFT) ?? "", () => null);
+  if (raw === null) return null;
+  let d: Partial<Draft> | null = null;
+  try {
+    d = JSON.parse(raw || "null");
+  } catch {} // a broken draft is no draft
+  const mine = !!d && (!p.phone || normalizePhone(d.c?.phone ?? "") === normalizePhone(p.phone));
+  return <Form {...p} draft={mine ? d : null} />;
+}
+
+// «Вручную»: the price as Tatiana types, then one of the three ways to book it (review 09.11.2026, К28).
+// Controlled only where the screen reacts while typing: phone → known client, lines / % / date → price and hours
+function Form({ draft: d, ...p }: Props & { draft: Partial<Draft> | null }) {
   const s = p.settings;
-  const [lines, setLines] = useState<LineState[]>([{ key: "classic", packs: Math.ceil(s.min_order_stems / s.pack_size) }]);
-  const [pct, setPct] = useState(s.prepayment_min_pct);
-  const [date, setDate] = useState("");
-  const [pay, setPay] = useState<"paid" | "invoice">("paid");
-  const [c, setC] = useState(() => ({ phone: p.phone, name: "", company: "", email: "", clientType: "flower_shop", ...fill(p.clients, p.phone) }));
+  const [lines, setLines] = useState<LineState[]>(() => {
+    const keys = new Set(["classic", "double", ...p.products.map((x) => x.id)]);
+    const kept = (d?.lines ?? []).filter((l) => keys.has(l.key)); // a product taken off the Склад since is dropped
+    return kept.length ? kept : [{ key: "classic", packs: Math.ceil(s.min_order_stems / s.pack_size) }];
+  });
+  const [pct, setPct] = useState(d?.pct !== undefined && pctOptions(s).includes(d.pct) ? d.pct : s.prepayment_min_pct);
+  const [date, setDate] = useState(d?.date ?? "");
+  const [pay, setPay] = useState<"paid" | "invoice">(d?.pay === "invoice" ? "invoice" : "paid");
+  const [c, setC] = useState(() => ({ phone: p.phone, name: "", company: "", email: "", clientType: "flower_shop", ...fill(p.clients, p.phone), ...d?.c }));
   const [find, setFind] = useState("");
-  const [legal, setLegal] = useState(false); // «физ. лицо» by default, as on the site (call 14.12.2026)
-  const [kaspiOther, setKaspiOther] = useState(false);
-  const [kaspi, setKaspi] = useState("");
+  const [legal, setLegal] = useState(!!d?.legal); // «физ. лицо» by default, as on the site (call 14.12.2026)
+  const [kaspiOther, setKaspiOther] = useState(!!d?.kaspiOther);
+  const [kaspi, setKaspi] = useState(d?.kaspi ?? "");
+  const [x, setX] = useState({ ...EXTRA, ...d?.x }); // the fields under «Вывоз, откуда заказ, комментарии» and the time
+  const [kind, setKind] = useState<Draft["kind"]>(d?.kind === "bouquets" ? "bouquets" : "packs");
+  const [bq, setBq] = useState<Bouquets>(() => {
+    const kept = (d?.bq?.lines ?? []).filter((l) => p.products.some((x) => x.id === l.key));
+    return { count: d?.bq?.count ?? 0, price: d?.bq?.price ?? 0, lines: kept.length ? kept : [{ key: p.products[0]?.id ?? "", stems: 0 }] };
+  });
+  const now = JSON.stringify({ kind, bq, lines, pct, date, pay, c, legal, kaspiOther, kaspi, x } satisfies Draft);
+  const [blank] = useState(now); // the form as it opened: untouched, it writes nothing (another client's draft stays)
+  useEffect(() => {
+    if (now !== blank) localStorage.setItem(DRAFT, now);
+  }, [now, blank]);
+  const clear = () => {
+    localStorage.removeItem(DRAFT);
+    location.replace(p.phone ? `/quote?phone=${encodeURIComponent(p.phone)}` : "/quote");
+  };
   const known = p.clients.some((x) => x.phone === normalizePhone(c.phone));
   const onPhone = (phone: string) => setC((x) => ({ ...x, phone, ...fill(p.clients, phone, x) }));
   const q = computeQuote({ ...p, lines, pct, date: date || null });
+  const bouquets = kind === "bouquets";
+  const byId = new Map(p.products.map((x) => [x.id, x]));
+  const total = bouquets ? bq.count * bq.price : q.total;
+  const prepayment = bouquets ? prepaymentAmount(total, pct) : q.prepayment;
+  const bqProblems = [
+    ...(bq.count >= 1 ? [] : ["Сколько букетов: от 1"]),
+    ...(bq.price >= 1 ? [] : ["Цена за букет: впишите договорную"]),
+    ...(bq.lines.length && bq.lines.every((l) => byId.has(l.key) && l.stems >= 1) ? [] : ["В каждой строке букета: сорт и сколько его тюльпанов"]),
+    ...(new Set(bq.lines.map((l) => l.key)).size < bq.lines.length ? ["Сорт в букете дважды: сложите в одну строку"] : []),
+    ...shortages(
+      bq.lines.filter((l) => byId.has(l.key)).map((l) => ({ productId: l.key, name: numbered(byId.get(l.key)!.name, byId.get(l.key)!.number), qtyStems: l.stems * bq.count, packSize: 1 })),
+      new Map(p.products.map((x) => [x.id, x.freeStems])),
+    ),
+  ];
+  const colored = bouquets || q.allColored;
   const due = balanceDue(s);
   // the client from the base by name, company or any part of the number (call 14.12.2026): a tap fills the card
   const f = find.trim().toLowerCase();
@@ -55,16 +124,14 @@ export function Calculator(p: {
   const phoneBad = !normalizePhone(c.phone);
   const kaspiBad = kaspiOther && !normalizePhone(kaspi);
   const warnings = [
-    ...q.problems,
-    ...(q.priced.missing ? ["Нет цены на сегодня — проверьте сетку"] : []),
-    ...q.shortages,
+    ...(bouquets ? bqProblems : [...q.problems, ...(q.priced.missing ? ["Нет цены на сегодня — проверьте сетку"] : []), ...q.shortages]),
     ...(phoneBad ? ["Телефон клиента: +7 и 10 цифр, например +7 777 123 45 67"] : []),
     ...(kaspiBad ? ["Номер для счёта Kaspi: +7 и 10 цифр"] : []),
     ...(legal && !c.company.trim() ? ["Юр. лицо: укажите название компании"] : []),
   ];
-  const ready = q.allColored && !warnings.length;
+  const ready = colored && !warnings.length;
   // the site and the bot are refused past it; the manager decides herself, so only a note
-  const white = q.allColored && whiteOver(q.rows.map((r) => ({ color: p.products.find((x) => x.id === r.productId)?.color ?? null, ...r })), s);
+  const white = !bouquets && q.allColored && whiteOver(q.rows.map((r) => ({ color: p.products.find((x) => x.id === r.productId)?.color ?? null, ...r })), s);
 
   return (
     // grid gap, not space-y: the blocks sit inside the display:contents wrapper below, which space-y doesn't reach
@@ -73,6 +140,23 @@ export function Calculator(p: {
       <div className="contents" onKeyDown={(e) => e.key === "Enter" && e.target instanceof HTMLInputElement && e.preventDefault()}>
         <input type="hidden" name="lines" value={q.rows.map((r) => `${r.productId}:${r.qtyPacks}`).join(",")} />
         <input type="hidden" name="pct" value={pct} />
+        <input type="hidden" name="kind" value={kind} />
+        {bouquets && (
+          <>
+            <input type="hidden" name="bouquets" value={bq.count} />
+            <input type="hidden" name="bouquetPrice" value={bq.price} />
+            <input type="hidden" name="bouquetLines" value={bq.lines.map((l) => `${l.key}:${l.stems}`).join(",")} />
+          </>
+        )}
+
+        {d && (
+          <p className="flex items-center justify-between gap-3 rounded-xl bg-mint px-3 py-2 text-sm text-accent-dark">
+            Незаконченный заказ восстановлен
+            <button type="button" onClick={clear} className="btn min-h-9 shrink-0 text-xs">
+              Начать заново
+            </button>
+          </p>
+        )}
 
         <section className="card space-y-3">
           <div>
@@ -166,7 +250,32 @@ export function Calculator(p: {
           )}
         </section>
 
-        <LinesEditor lines={lines} onChange={setLines} products={p.products} allowAny prices={q.prices} />
+        {/* «где оформить корпоративные букеты» (Алиям, 15.12.2026): the same order, the bouquets off the same stock */}
+        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Что заказывают">
+          {(
+            [
+              ["packs", "Тюльпаны пачками"],
+              ["bouquets", "Корпоративные букеты"],
+            ] as const
+          ).map(([v, label]) => (
+            <button
+              key={v}
+              type="button"
+              role="radio"
+              aria-checked={kind === v}
+              onClick={() => setKind(v)}
+              className={`btn min-h-11 px-2 text-sm ${kind === v ? "border-accent bg-mint text-accent-dark" : ""}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {bouquets ? (
+          <BouquetEditor bq={bq} onChange={setBq} products={p.products} />
+        ) : (
+          <LinesEditor lines={lines} onChange={setLines} products={p.products} allowAny prices={q.prices} />
+        )}
 
         <section className="card space-y-3">
           <div>
@@ -191,7 +300,7 @@ export function Calculator(p: {
               <input name="pickupDate" type="date" value={date} min={p.pickupFrom} max={p.pickupTo} onChange={(e) => setDate(e.target.value)} className="input" />
             </Field>
             <Field label={`Время (${hoursFor(s, date || null)})`}>
-              <input name="pickupTime" type="time" className="input" />
+              <input name="pickupTime" type="time" value={x.time} onChange={(e) => setX({ ...x, time: e.target.value })} className="input" />
             </Field>
           </div>
           <details className="text-sm">
@@ -203,13 +312,13 @@ export function Calculator(p: {
                   ["delivery", "Доставка"],
                 ].map(([v, label]) => (
                   <label key={v} className="flex items-center gap-2">
-                    <input type="radio" name="pickupMethod" value={v} defaultChecked={v === "self_pickup"} className="size-5" />
+                    <input type="radio" name="pickupMethod" value={v} checked={x.method === v} onChange={() => setX({ ...x, method: v })} className="size-5" />
                     {label}
                   </label>
                 ))}
               </div>
               <Field label="Откуда заказ">
-                <select name="channel" className="input">
+                <select name="channel" value={x.channel} onChange={(e) => setX({ ...x, channel: e.target.value })} className="input">
                   <option value="whatsapp">WhatsApp</option>
                   <option value="instagram">Instagram</option>
                   <option value="telegram">Telegram</option>
@@ -218,10 +327,10 @@ export function Calculator(p: {
                 </select>
               </Field>
               <Field label="Комментарий клиента">
-                <textarea name="commentClient" rows={2} className="input" />
+                <textarea name="commentClient" rows={2} value={x.commentClient} onChange={(e) => setX({ ...x, commentClient: e.target.value })} className="input" />
               </Field>
               <Field label="Внутренний комментарий (клиент не видит)">
-                <textarea name="commentInternal" rows={2} className="input" />
+                <textarea name="commentInternal" rows={2} value={x.commentInternal} onChange={(e) => setX({ ...x, commentInternal: e.target.value })} className="input" />
               </Field>
             </div>
           </details>
@@ -229,7 +338,15 @@ export function Calculator(p: {
 
         {/* the prepayment and the rest are what the client asks about: big, apart from each other (review 09.11.2026, К26) */}
         <div className="card space-y-2">
-          {q.discount.amount > 0 && (
+          {bouquets && (
+            <div className="flex items-baseline justify-between gap-3 px-3 text-muted">
+              <span>
+                Букеты: {num(bq.count)} × {tenge(bq.price)}
+              </span>
+              <span className="tabular-nums">{num(bq.count * bq.lines.reduce((a, l) => a + l.stems, 0))} тюльпанов</span>
+            </div>
+          )}
+          {!bouquets && q.discount.amount > 0 && (
             <div className="flex items-baseline justify-between gap-3 px-3 text-accent-dark">
               <span className="font-semibold">Скидка {q.discount.pct}% за 100% предоплату</span>
               <span className="font-bold tabular-nums">−{tenge(q.discount.amount)}</span>
@@ -237,12 +354,12 @@ export function Calculator(p: {
           )}
           <div className="flex items-baseline justify-between gap-3 px-3">
             <span className="text-xl font-extrabold">Итого</span>
-            <span className="text-3xl font-extrabold tabular-nums">{tenge(q.total)}</span>
+            <span className="text-3xl font-extrabold tabular-nums">{tenge(total)}</span>
           </div>
           {pct > 0 && (
             <div className="flex items-baseline justify-between gap-3 rounded-xl bg-mint px-3 py-2 text-accent-dark">
               <span className="text-lg font-semibold">Предоплата {pct}%</span>
-              <span className="text-2xl font-extrabold tabular-nums">{tenge(q.prepayment)}</span>
+              <span className="text-2xl font-extrabold tabular-nums">{tenge(prepayment)}</span>
             </div>
           )}
           <div className="flex items-baseline justify-between gap-3 px-3">
@@ -250,15 +367,15 @@ export function Calculator(p: {
             <span className="text-lg font-semibold">
               {pct ? "Остаток оплаты" : "Оплата"} {due ? `до ${dm(due)}` : "при выдаче"}
             </span>
-            <span className="text-xl font-bold tabular-nums">{tenge(q.total - q.prepayment)}</span>
+            <span className="text-xl font-bold tabular-nums">{tenge(total - prepayment)}</span>
           </div>
-          {q.priced.validUntil && <p className="px-3 font-semibold">Цена действует до {dm(q.priced.validUntil)}</p>}
-          {q.negotiable && (
+          {!bouquets && q.priced.validUntil && <p className="px-3 font-semibold">Цена действует до {dm(q.priced.validUntil)}</p>}
+          {!bouquets && q.negotiable && (
             <p className="px-3 text-sm text-warn">
               От {num(negotiableFrom(s))} шт цена договорная: здесь цена по сетке, договорённую дайте скидкой на карточке заказа: 1, 2, 5, 10 % или своей суммой.
             </p>
           )}
-          {pct === 100 && !q.discount.pct && prepayDiscountTerms(s).pct > 0 && (
+          {!bouquets && pct === 100 && !q.discount.pct && prepayDiscountTerms(s).pct > 0 && (
             <p className="px-3 text-sm text-muted">
               Скидка {prepayDiscountTerms(s).pct}% за 100% предоплату — когда до даты выдачи {prepayDiscountTerms(s).days} дней и больше.
             </p>
@@ -275,7 +392,7 @@ export function Calculator(p: {
           </ul>
         )}
 
-        {!q.allColored ? (
+        {!colored ? (
           <p className="text-center text-sm text-muted">Чтобы оформить заказ, выберите цвет в каждой строке</p>
         ) : (
           <div className={`space-y-3 ${ready ? "" : "pointer-events-none opacity-50"}`}>
@@ -283,7 +400,7 @@ export function Calculator(p: {
               <section className="card space-y-2">
                 <h2>Без предоплаты</h2>
                 <p className="text-sm text-muted">
-                  Цветы отложены, бронь не снимется сама: заказ сразу встанет в «Предоплачен». Оплата {tenge(q.total)} — {due ? `до ${dm(due)}` : "при выдаче"}.
+                  Цветы отложены, бронь не снимется сама: заказ сразу встанет в «Предоплачен». Оплата {tenge(total)} — {due ? `до ${dm(due)}` : "при выдаче"}.
                 </p>
                 <Submit name="start" value="hold" className="btn-primary w-full">
                   Создать заказ
@@ -294,7 +411,7 @@ export function Calculator(p: {
                 <section className="card space-y-2">
                   <h2>Бронь без предоплаты</h2>
                   <p className="text-sm text-muted">
-                    Цветы отложены на {s.hold_days} дн.{s.price_lock_on === "confirmed" && ", цена по сетке сегодняшнего дня держится всю бронь при любом % предоплаты"}. Не внесут
+                    Цветы отложены на {s.hold_days} дн.{s.price_lock_on === "confirmed" && !bouquets && ", цена по сетке сегодняшнего дня держится всю бронь при любом % предоплаты"}. Не внесут
                     предоплату — бронь снимется сама, цветы вернутся на склад.
                   </p>
                   <Submit name="start" value="hold" className="w-full">
@@ -303,7 +420,7 @@ export function Calculator(p: {
                 </section>
                 <section className="card space-y-2">
                   <h2>
-                    Предоплата {pct}% · <span className="tabular-nums">{tenge(q.prepayment)}</span>
+                    Предоплата {pct}% · <span className="tabular-nums">{tenge(prepayment)}</span>
                   </h2>
                   <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Как внесена предоплата">
                     {(
@@ -327,13 +444,13 @@ export function Calculator(p: {
                   <p className="text-sm text-muted">
                     {pay === "paid"
                       ? "Заказ сразу станет «Предоплачен»."
-                      : `Заказ встанет в «Бронь» с пометкой «Ожидается оплата». Выставьте счёт на ${tenge(q.prepayment)} в приложении Kaspi на номер ${kaspiOther ? "для счёта" : "клиента"}, а когда деньги придут, нажмите в заказе «Оплачено».`}
+                      : `Заказ встанет в «Бронь» с пометкой «Ожидается оплата». Выставьте счёт на ${tenge(prepayment)} в приложении Kaspi на номер ${kaspiOther ? "для счёта" : "клиента"}, а когда деньги придут, нажмите в заказе «Оплачено».`}
                   </p>
                   <Submit
                     name="start"
                     value={pay}
                     className="btn-primary w-full"
-                    confirm={pay === "paid" ? `Предоплата ${tenge(q.prepayment)} наличными получена?` : undefined}
+                    confirm={pay === "paid" ? `Предоплата ${tenge(prepayment)} наличными получена?` : undefined}
                   >
                     Создать заказ
                   </Submit>
@@ -352,6 +469,62 @@ export function Calculator(p: {
   );
 }
 
+// One bouquet's varieties, how many bouquets and the agreed price of one: the price is always agreed (Nikita 15.12.2026),
+// wrapping is counted apart, outside the CRM
+function BouquetEditor({ bq, onChange, products }: { bq: Bouquets; onChange: (b: Bouquets) => void; products: ProductOpt[] }) {
+  const digits = (v: string) => Number(v.replace(/\D/g, "").slice(0, 9));
+  const set = (i: number, patch: Partial<Bouquets["lines"][number]>) => onChange({ ...bq, lines: bq.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) });
+  const groups = new Map<string, ProductOpt[]>(); // not Map.groupBy: older phones' Safari lacks it
+  for (const x of products) groups.set(x.group, [...(groups.get(x.group) ?? []), x]);
+  const per = bq.lines.reduce((a, l) => a + l.stems, 0);
+  return (
+    <section className="card space-y-3">
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Букетов, шт">
+          <input value={bq.count || ""} onChange={(e) => onChange({ ...bq, count: digits(e.target.value) })} inputMode="numeric" placeholder="50" className="input text-lg font-semibold" />
+        </Field>
+        <Field label="Цена за букет, ₸">
+          <input value={bq.price || ""} onChange={(e) => onChange({ ...bq, price: digits(e.target.value) })} inputMode="numeric" placeholder="договорная" className="input text-lg font-semibold" />
+        </Field>
+      </div>
+      <div>
+        <span className="label">Один букет: сорта и сколько тюльпанов каждого</span>
+        <div className="space-y-2">
+          {bq.lines.map((l, i) => (
+            <div key={i} className="grid grid-cols-[minmax(0,1fr)_4.5rem_2.75rem] gap-2">
+              <select value={l.key} onChange={(e) => set(i, { key: e.target.value })} aria-label="Сорт" className="input">
+                {[...groups].map(([label, ps]) => (
+                  <optgroup key={label} label={label}>
+                    {ps.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {numbered(x.name, x.number)} · свободно {num(Math.max(0, x.freeStems))} шт
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <input value={l.stems || ""} onChange={(e) => set(i, { stems: digits(e.target.value) })} inputMode="numeric" placeholder="шт" aria-label="Тюльпанов в букете" className="input text-center" />
+              <button type="button" onClick={() => onChange({ ...bq, lines: bq.lines.filter((_, j) => j !== i) })} aria-label="Убрать сорт" className="btn px-0 text-muted">
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => onChange({ ...bq, lines: [...bq.lines, { key: products.find((x) => !bq.lines.some((l) => l.key === x.id))?.id ?? "", stems: 0 }] })}
+          className="btn mt-2 w-full border-dashed text-muted"
+        >
+          + сорт
+        </button>
+      </div>
+      <p className="text-sm text-muted">
+        В букете {num(per)} тюльпанов, всего {num(per * bq.count)} шт: их возьмём со склада по сортам. Упаковку считайте отдельно.
+      </p>
+    </section>
+  );
+}
+
 // A known phone fills the empty fields from the client base, and its type
 function fill(list: Client[], phone: string, now?: { name: string; company: string; email: string }) {
   const k = list.find((x) => x.phone === normalizePhone(phone));
@@ -362,4 +535,10 @@ function fill(list: Client[], phone: string, now?: { name: string; company: stri
     ...(!now?.email && { email: k.email ?? "" }),
     clientType: k.clientType,
   };
+}
+
+// On the «Заказ создан» screen: the order is made, its draft goes
+export function DraftDone() {
+  useEffect(() => localStorage.removeItem(DRAFT), []);
+  return null;
 }

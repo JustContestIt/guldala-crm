@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { appState, orderItems, orders, priceRules, products, seasons, stockAdjustments, stockPlans } from "@/db/schema";
 import { gridProblems, type TulipType } from "@/lib/calc";
 import type { GridRule } from "@/lib/grid";
+import { numbered } from "@/lib/format";
 import { DEFAULT_SETTINGS, parseHours, type SeasonSettings } from "@/lib/settings";
 import { currentSeason, getSeason } from "./catalog";
 
@@ -129,11 +130,16 @@ export async function saveGrid(seasonId: string, rows: GridRule[]): Promise<Res>
 import type { Color } from "@/lib/colors";
 export { COLORS, lineLabel, type Color } from "@/lib/colors";
 
-export type ProductFields = { name: string; tulipType: TulipType; color: Color; varieties: string; isActive: boolean; sortOrder: number };
+export type ProductFields = { name: string; tulipType: TulipType; color: Color; varieties: string; isActive: boolean; sortOrder: number; number?: number | null }; // number: undefined keeps it
 
 export async function saveProduct(id: string | null, f: ProductFields): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   if (!f.name) return no("Название товара");
   if (!Number.isInteger(f.sortOrder)) return no("Порядок — целое число");
+  if (f.number != null && !(Number.isInteger(f.number) && f.number >= 1 && f.number <= 999)) return no("№ в каталоге — целое число от 1 до 999");
+  if (f.number != null) {
+    const [taken] = await db.select({ id: products.id, name: products.name }).from(products).where(eq(products.number, f.number));
+    if (taken && taken.id !== id) return no(`№ ${numbered("", f.number).trim()} уже у «${taken.name}»: у каждого сорта свой номер`);
+  }
   // a color × type may have several products on sale, a variety each with its own stock (Nikita 12.12.2026): the site
   // finds a variety's product by its «Сорта внутри» (site/content/varieties.ts lineOf), the bot by the product's name
   const values = { ...f, varieties: f.varieties || null };

@@ -75,10 +75,11 @@ export default async function IssuePage({ searchParams }: { searchParams: Promis
                   {r.company || r.name || "Без имени"} · {prettyPhone(r.phone)}
                 </p>
               </Link>
+              {r.bouquets && <p className="font-semibold text-accent-dark">Корпоративные букеты: {r.bouquets} шт, в каждом:</p>}
               <ul className="text-lg font-semibold">
                 {r.items.map((i) => (
                   <li key={i.id}>
-                    {i.substituteName ?? i.name} × {i.qtyPacks} пач.
+                    {i.substituteName ?? i.name} × {r.bouquets ? `${i.packSize} шт (всего ${i.qtyStems})` : `${i.qtyPacks} пач.`}
                     {i.issuedStems > 0 && <span className="text-base font-normal text-muted"> · выдано {i.issuedStems / i.packSize}</span>}
                   </li>
                 ))}
@@ -127,8 +128,8 @@ export default async function IssuePage({ searchParams }: { searchParams: Promis
                     <input type="hidden" name="id" value={r.id} />
                     <input type="hidden" name="partial" value="1" />
                     {left.map((i) => (
-                      <Field key={i.id} label={`${i.substituteName ?? i.name}: выдать сейчас, пач. (осталось ${(i.qtyStems - i.issuedStems) / i.packSize})`}>
-                        <Stepper name={`packs:${i.id}`} max={(i.qtyStems - i.issuedStems) / i.packSize} label={`${i.substituteName ?? i.name}, выдать пачек`} />
+                      <Field key={i.id} label={`${i.substituteName ?? i.name}: выдать сейчас, ${r.bouquets ? "на букетов" : "пач."} (осталось ${(i.qtyStems - i.issuedStems) / i.packSize})`}>
+                        <Stepper name={`packs:${i.id}`} max={(i.qtyStems - i.issuedStems) / i.packSize} label={`${i.substituteName ?? i.name}, выдать ${r.bouquets ? "на букетов" : "пачек"}`} />
                       </Field>
                     ))}
                     <Submit>Записать выдачу</Submit>

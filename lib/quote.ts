@@ -1,8 +1,9 @@
 // What the calculator and the order form show while Tatiana types: same rules the server applies on save
 import { negotiable, orderProblems, prepayDiscountPct, prepaymentAmount, priceLines, shortages, stemsOf, storageDays, type Rule, type TulipType } from "./calc";
+import { numbered } from "./format";
 import { doublePrice, type SeasonSettings } from "./settings";
 
-export type ProductOpt = { id: string; name: string; tulipType: TulipType; packSize: number; freeStems: number; color: string | null; group: string }; // group: «Белые классические»
+export type ProductOpt = { id: string; name: string; number: number | null; tulipType: TulipType; packSize: number; freeStems: number; color: string | null; group: string }; // group: «Белые классические»
 export type LineState = { key: string; packs: number }; // key: product id, or "classic" / "double" for «any color»
 export const ANY: Record<TulipType, string> = { classic: "Классика, любой цвет", double: "Пионовидные, любой цвет" };
 
@@ -22,7 +23,7 @@ export function computeQuote(a: {
   const rows = a.lines.map((l) => {
     const p = byId.get(l.key);
     const tulipType = p?.tulipType ?? (l.key as TulipType);
-    return { productId: p?.id ?? null, tulipType, qtyPacks: l.packs, packSize: p?.packSize ?? a.settings.pack_size, name: p?.name ?? ANY[tulipType] };
+    return { productId: p?.id ?? null, tulipType, qtyPacks: l.packs, packSize: p?.packSize ?? a.settings.pack_size, name: p ? numbered(p.name, p.number) : ANY[tulipType] };
   });
   const off = prepayDiscountPct(a.settings, a.pct, a.today, a.date);
   const dbl = doublePrice(a.settings);

@@ -44,6 +44,7 @@ export async function seasonCurrent() {
       doublePrice: doublePrice(s), // a double costs this at any order size; 0 = by priceGrid like a classic (09.12.2026)
       whiteMaxPct: whiteMaxPct(s), // white is at most this % of an order's flowers, 0 = no limit (call 14.12.2026)
       balanceDue: balanceDue(s), // YYYY-MM-DD the rest is paid by, null = at pickup (call 14.12.2026)
+      stockManyAbove: manyAbove, // «Ограниченное количество» tells «меньше N шт» on a tap, never the exact number (Nikita 15.12.2026)
       onlinePay: !!paymentProvider(), // «pay now» = a card on the order page, not a Kaspi invoice (spec §20)
     },
     asOf: new Date().toISOString(),
@@ -56,6 +57,7 @@ export async function seasonCurrent() {
         const packs = Math.floor(n / p.packSize);
         return {
           productId: p.id,
+          number: p.number, // the catalog number, «09 Strong Love» (management 15.12.2026)
           color: p.color ?? "",
           type: p.tulipType as TulipType,
           // «В наличии» above 2 000, «Ограниченное количество» down to one pack, less than a pack can't be ordered (client 12.12.2026)
@@ -65,6 +67,10 @@ export async function seasonCurrent() {
           varieties: varietyNames(p.varieties),
         };
       }),
+    // the PDF catalog's list: every variety with a number, on sale or not; stock never changes it (Nikita 15.12.2026)
+    catalog: products
+      .filter((p) => p.number !== null)
+      .map((p) => ({ number: p.number!, name: p.name, color: p.color ?? "", type: p.tulipType as TulipType, varieties: varietyNames(p.varieties) })),
   };
 }
 

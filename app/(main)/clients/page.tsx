@@ -3,7 +3,7 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { almatyDay, dm, prettyPhone, tenge } from "@/lib/format";
 import { currentSeason } from "@/services/catalog";
-import { CLIENT_TYPES, clientList, lapsedClients, SEGMENTS, type ClientType, type Segment } from "@/services/clients";
+import { CLIENT_TYPES, clientList, lapsedClients, SEGMENTS, SORTS, type ClientType, type Segment, type Sort } from "@/services/clients";
 
 export const metadata: Metadata = { title: "Клиенты" };
 
@@ -17,7 +17,8 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
   const seg = sp.seg === "lapsed" || Object.hasOwn(SEGMENTS, sp.seg ?? "") ? (sp.seg as Segment | "lapsed") : null;
   const type = Object.hasOwn(CLIENT_TYPES, sp.type ?? "") ? (sp.type as ClientType) : null; // URL input: own keys only
   const q = sp.q ?? "";
-  const qs = new URLSearchParams(Object.entries({ seg, type, q }).filter((e): e is [string, string] => !!e[1])).toString();
+  const sort = Object.hasOwn(SORTS, sp.sort ?? "") && sp.sort !== "name" ? (sp.sort as Sort) : null;
+  const qs = new URLSearchParams(Object.entries({ seg, type, q, sort }).filter((e): e is [string, string] => !!e[1])).toString();
   const chips: [string, string][] = [["", "Все"], ["season", SEGMENTS.season], ["lapsed", "Брали в прошлом сезоне, в этом нет"], ["none", SEGMENTS.none]];
 
   return (
@@ -54,18 +55,21 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
           </Link>
         ))}
       </div>
-      {seg === "lapsed" ? <Lapsed /> : <All q={q} type={type} seg={seg} />}
+      {seg === "lapsed" ? <Lapsed /> : <All q={q} type={type} seg={seg} sort={sort} />}
     </div>
   );
 }
 
-async function All({ q, type, seg }: { q: string; type: ClientType | null; seg: Segment | null }) {
+async function All({ q, type, seg, sort }: { q: string; type: ClientType | null; seg: Segment | null; sort: Sort | null }) {
   const season = await currentSeason();
-  const rows = await clientList({ q, type, seg, seasonId: season?.id });
+  const rows = await clientList({ q, type, seg, sort, seasonId: season?.id });
+  // the order as chips, keeping the filters; «Выгрузить» takes the same order (Nikita 15.12.2026)
+  const sortHref = (k: string) => `/clients?${new URLSearchParams(Object.entries({ seg: seg ?? "", type: type ?? "", q, sort: k === "name" ? "" : k }).filter((e) => e[1]))}`;
   return (
     <>
       <form className="grid grid-cols-[1fr_auto] gap-2">
         {seg && <input type="hidden" name="seg" value={seg} />}
+        {sort && <input type="hidden" name="sort" value={sort} />}
         <input name="q" defaultValue={q} type="search" placeholder="Телефон, имя, магазин" aria-label="Поиск" className="input" />
         <button className="btn">Найти</button>
         <select name="type" defaultValue={type ?? ""} aria-label="Тип клиента" className="input col-span-2">
@@ -77,6 +81,18 @@ async function All({ q, type, seg }: { q: string; type: ClientType | null; seg: 
           ))}
         </select>
       </form>
+      <nav className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 no-scrollbar" aria-label="Сортировка">
+        <span className="shrink-0 text-sm text-muted">Сортировка:</span>
+        {Object.entries(SORTS).map(([k, label]) => (
+          <Link
+            key={k}
+            href={sortHref(k)}
+            className={`shrink-0 rounded-full border px-3 py-1 text-sm ${(sort ?? "name") === k ? "border-accent bg-mint text-accent-dark" : "border-line bg-white"}`}
+          >
+            {label}
+          </Link>
+        ))}
+      </nav>
       <p className="text-sm text-muted">
         {rows.length === 200 ? "Первые 200 — уточните поиск" : `Найдено: ${rows.length}`}
       </p>

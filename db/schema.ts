@@ -98,6 +98,9 @@ export const products = pgTable("products", {
   packSize: integer().notNull().default(30),
   isActive: boolean().notNull().default(true),
   sortOrder: integer().notNull().default(0),
+  // the variety's catalog number, «09 Strong Love» everywhere: the PDF, the site, orders, the warehouse's shelves (management 15.12.2026);
+  // kept for good, a new variety takes the next free one
+  number: integer().unique(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -187,10 +190,17 @@ export const orders = pgTable(
     issuedAt: timestamp({ withTimezone: true }),
     cancelledAt: timestamp({ withTimezone: true }),
     cancelReason: text(),
+    // corporate bouquets (Nikita 15.12.2026): how many and the agreed price of one; the lines are the varieties of one bouquet
+    // (qty_packs = bouquets, pack_size = that variety's flowers in a bouquet), taken from the same stock. null = an order of packs
+    bouquets: integer(),
+    bouquetPrice: integer(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [check("orders_discount", sql`${t.discountAmount} >= 0 and ${t.total} >= 0`)],
+  (t) => [
+    check("orders_discount", sql`${t.discountAmount} >= 0 and ${t.total} >= 0`),
+    check("orders_bouquets", sql`(${t.bouquets} is null and ${t.bouquetPrice} is null) or (${t.bouquets} >= 1 and ${t.bouquetPrice} >= 0)`),
+  ],
 );
 
 export const orderItems = pgTable(

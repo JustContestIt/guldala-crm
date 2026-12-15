@@ -7,7 +7,7 @@ import { db } from "@/db";
 import { products, stockAdjustments, users } from "@/db/schema";
 import { requireOwner } from "@/lib/auth";
 import type { Status } from "@/lib/calc";
-import { dm, dmhm, num } from "@/lib/format";
+import { dm, dmhm, num, numbered } from "@/lib/format";
 import { SEASON_STATUS } from "@/lib/settings";
 import { currentSeason, holds, stockTable, tulips, type Product, type Season } from "@/services/catalog";
 import { expireHolds } from "@/services/orders";
@@ -83,10 +83,17 @@ function ProductForm({ p, s, season, next }: { p?: Product; s: Stock; season: Se
           )}
         </>
       )}
-      <Field label="Место в списке">
+      <Field label="№ в каталоге">
+        <input name="number" inputMode="numeric" className="input" defaultValue={p?.number ?? ""} placeholder="29" />
+      </Field>
+      <Field label="Место в списке, если нет №">
         <input name="sortOrder" inputMode="numeric" className="input" defaultValue={p?.sortOrder ?? next} />
       </Field>
-      <label className="flex items-end gap-2 pb-3 text-sm">
+      <p className="col-span-2 -mt-2 text-xs text-muted">
+        Номер сорта как в каталоге PDF: «09 Strong Love» на сайте, в заказах, накладной и на полке склада. Номер закреплён за сортом навсегда, новый
+        сорт получает следующий свободный.
+      </p>
+      <label className="col-span-2 flex items-center gap-2 text-sm">
         <input type="checkbox" name="isActive" defaultChecked={p?.isActive ?? true} className="size-5" />
         В продаже
       </label>
@@ -105,7 +112,7 @@ function ProductItem({ p, s, hs, season, next }: { p: Product; s: Stock; hs: Hol
     <details className="py-1">
       <summary className="flex cursor-pointer flex-wrap items-baseline justify-between gap-x-3 py-1.5">
         <span className="font-medium">
-          {p.name}
+          {numbered(p.name, p.number)}
           {p.varieties && p.varieties !== p.name && <span className="block text-xs font-normal text-muted">{p.varieties}</span>}
         </span>
         {season && <span className={`text-sm tabular-nums ${s.planned === null ? "text-warn" : "text-muted"}`}>{freeOf(s)}</span>}
@@ -228,7 +235,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
             .map(({ p, hs }) => (
               <section key={p.id} id={`p-${p.id}`} className="card scroll-mt-4 space-y-1">
                 <h2 className="flex items-baseline justify-between gap-3">
-                  {p.name} <span className="text-sm font-normal text-muted tabular-nums">{pcs(stemsOf(hs, FILTER[filter].st))}</span>
+                  {numbered(p.name, p.number)} <span className="text-sm font-normal text-muted tabular-nums">{pcs(stemsOf(hs, FILTER[filter].st))}</span>
                 </h2>
                 <HoldList hs={hs} />
               </section>

@@ -1,6 +1,6 @@
 // Every change of an order's status or money goes through here: one transaction, one order_events row (spec §3.10)
 import { randomInt } from "node:crypto";
-import { and, asc, desc, eq, ilike, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNotNull, lt, or, sql, type SQLWrapper } from "drizzle-orm";
 import { db, type Db } from "@/db";
 import { clients, orderEvents, orderItems, orders, payments, products, users } from "@/db/schema";
 import {
@@ -91,6 +91,8 @@ async function lockOrder(tx: Db, id: string) {
   return o ?? fail("Заказ не найден");
 }
 
+const LABEL = (n: SQLWrapper, name: SQLWrapper) => sql<string>`case when ${n} is null then ${name} else lpad(${n}::text, 2, '0') || ' ' || ${name} end`;
+
 const itemRows = (d: Db, orderId: string | string[]) =>
   d
     .select({
@@ -106,15 +108,16 @@ const itemRows = (d: Db, orderId: string | string[]) =>
       lineTotal: orderItems.lineTotal,
       issuedStems: orderItems.issuedStems,
       createdAt: orderItems.createdAt,
-      name: products.name,
+      // «09 Strong Love» (lib/format numbered): every card, message, letter, PDF and the warehouse read the number from here
+      name: LABEL(products.number, products.name),
       tulipType: products.tulipType,
       color: products.color,
-      substituteName: sql<string | null>`(select name from products s where s.id = ${orderItems.substituteProductId})`,
+      substituteName: sql<string | null>`(select ${LABEL(sql`s.number`, sql`s.name`)} from products s where s.id = ${orderItems.substituteProductId})`,
     })
     .from(orderItems)
     .innerJoin(products, eq(products.id, orderItems.productId))
     .where(Array.isArray(orderId) ? inArray(orderItems.orderId, orderId) : eq(orderItems.orderId, orderId))
-    .orderBy(asc(orderItems.createdAt), asc(products.sortOrder));
+    .orderBy(asc(orderItems.createdAt), sql`${products.number} asc nulls last`, asc(products.sortOrder));
 
 export type ItemRow = Awaited<ReturnType<typeof itemRows>>[number];
 
@@ -136,7 +139,8 @@ const stockLines = (items: LineLike[]): StockLine[] =>
 // Locks the season's stock and refuses if `lines` don't fit next to every other order
 async function checkStock(tx: Db, o: Order, lines: StockLine[]) {
   await lockStock(tx, o.seasonId);
-  const short = shortages(lines, await available(o.seasonId, tx, o.id));
+  // a bouquet line's «pack» is one bouquet's flowers of it: short of stock is told in pieces
+  const short = shortages(o.bouquets === null ? lines : lines.map((l) => ({ ...l, packSize: 1 })), await available(o.seasonId, tx, o.id));
   if (short.length) fail(`Не хватает: ${short.join("; ")}`);
 }
 
@@ -166,6 +170,7 @@ const priceDay = (o: Order, lineCreated: Date) => {
 // What the order costs at every prepayment % by each line's price day: a booking's choices on the site's order page
 // and in the letter (review 09.11.2026, С9, К23). A % with no price in the grid is left out.
 export async function totalsByPct({ order: o, items }: Pick<OrderCardData, "order" | "items">, pcts: number[]) {
+  if (o.bouquets !== null) return pcts.map((pct) => ({ pct, total: o.total, prepayment: prepaymentAmount(o.total, pct) })); // an agreed price
   const rules = await seasonRules(o.seasonId);
   const settings = (await getSeason(o.seasonId))!.settings;
   const stems = stemsOf(items);
@@ -184,7 +189,7 @@ export async function totalsByPct({ order: o, items }: Pick<OrderCardData, "orde
 
 // Brings the lines to the grid of their price day and the band the whole order reaches; a prepaid order keeps what it was paid at
 async function reprice(tx: Db, o: Order, actor: Actor | null) {
-  if (!["new", "confirmed", "expired"].includes(o.status)) return o;
+  if (!["new", "confirmed", "expired"].includes(o.status) || o.bouquets !== null) return o; // bouquets: the agreed price, no grid
   const rules = await seasonRules(o.seasonId, tx);
   const settings = (await getSeason(o.seasonId, tx))!.settings;
   let changed = false;
@@ -235,6 +240,7 @@ const notify = async (orderId: string, from: Status | null, to: Status) => (awai
 const holdFrom = (now: Date, s: Season) => new Date(now.getTime() + s.settings.hold_days * 24 * HOUR);
 const NO_PREPAY_BY_HAND = "Без предоплаты заказ оформляет только менеджер";
 const lockOnConfirm = (s: Season, now: Date) => (s.settings.price_lock_on === "confirmed" ? now : null);
+const line = (p: typeof products.$inferSelect) => ({ productId: p.id, tulipType: p.tulipType as TulipType, name: p.name, color: p.color });
 
 export type NewOrder = {
   phone: string;
@@ -256,6 +262,9 @@ export type NewOrder = {
   // Skips «Новый» (review 09.11.2026, К28): hold = «Бронь» for hold_days; invoice = «Бронь» awaiting a Kaspi invoice
   // for the prepayment; paid = the cash prepayment is taken → «Предоплачен» (an operator only)
   start?: "hold" | "invoice" | "paid";
+  // corporate bouquets (Nikita 15.12.2026), the manager only: how many, the agreed price of one, and one bouquet's varieties;
+  // `lines` is then empty. Flowers come off the same stock, no grid, no minimum
+  bouquet?: { count: number; price: number; lines: { productId: string; stems: number }[] };
 };
 
 // Spec §5.3: price by today's grid; `new` (the operator confirms) unless `start` books it at once; short of stock is refused for the site and for a booking
@@ -270,13 +279,21 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
     if (!season || season.status !== "open") fail("Нет открытого сезона — откройте его в настройках");
     const s = season.settings;
     const all = await tulips();
-    const lines = input.lines.map((l) => {
-      const p = all.find((x) => x.id === l.productId && x.isActive) ?? fail("Цвет не найден или выключен");
-      return { productId: p.id, tulipType: p.tulipType as TulipType, qtyPacks: l.qtyPacks, packSize: p.packSize, name: p.name, color: p.color };
-    });
+    const b = input.bouquet;
+    if (b) {
+      if (!actor) fail("Букеты оформляет менеджер");
+      if (!(Number.isInteger(b.count) && b.count >= 1)) fail("Букетов — целое число, от 1");
+      if (!(Number.isInteger(b.price) && b.price >= 1)) fail("Цена букета — целое число тенге больше нуля");
+      if (b.lines.some((l) => !(Number.isInteger(l.stems) && l.stems >= 1))) fail("Тюльпанов сорта в букете — целое число, от 1");
+      if (new Set(b.lines.map((l) => l.productId)).size < b.lines.length) fail("Сорт в букете дважды: сложите его в одну строку");
+    }
+    const product = (id: string) => all.find((x) => x.id === id && x.isActive) ?? fail("Цвет не найден или выключен");
+    const lines = b
+      ? b.lines.map((l) => ({ ...line(product(l.productId)), qtyPacks: b.count, packSize: l.stems }))
+      : input.lines.map((l) => ({ ...line(product(l.productId)), qtyPacks: l.qtyPacks, packSize: product(l.productId).packSize }));
     const problems = orderProblems({
       lines,
-      settings: s,
+      settings: b ? { ...s, min_order_stems: 0 } : s, // a bouquet order has no minimum
       pct: input.pct,
       pickupDate: input.pickupDate,
       pickupTime: input.pickupTime,
@@ -291,18 +308,21 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
     // white must not go to one buyer (Алиям 08.12.2026), at most 10 % of an order (call 14.12.2026): the site and the bot are refused, the manager may book more herself
     const white = whiteOver(lines, s);
     if (input.createdBy === "client" && white) fail(white);
-    const priced = priceLines(lines, await seasonRules(season.id), day, {
-      offPct: prepayDiscountPct(s, input.pct, day, input.pickupDate),
-      doublePrice: doublePrice(s),
-    });
+    // bouquets: the agreed price of the order; the lines only carry the flowers
+    const priced = b
+      ? { lines: lines.map((l) => ({ ...l, qtyStems: l.qtyPacks * l.packSize, unitPrice: 0, priceRuleId: null, lineTotal: 0 })), subtotal: b.count * b.price, missing: false }
+      : priceLines(lines, await seasonRules(season.id), day, {
+          offPct: prepayDiscountPct(s, input.pct, day, input.pickupDate),
+          doublePrice: doublePrice(s),
+        });
     if (priced.missing) fail(`Нет цены на ${dm(day)} — проверьте сетку цен`);
-    const storageFee = input.storage ? storageDays(day, input.pickupDate) * s.storage_fee_per_day : 0;
+    const storageFee = input.storage && !b ? storageDays(day, input.pickupDate) * s.storage_fee_per_day : 0;
 
     await expireHolds();
     const created = await db.transaction(async (tx) => {
       await lockStock(tx, season.id);
       const short = shortages(
-        priced.lines.map((l, i) => ({ productId: l.productId!, name: lines[i].name, qtyStems: l.qtyStems, packSize: l.packSize })),
+        priced.lines.map((l, i) => ({ productId: l.productId!, name: lines[i].name, qtyStems: l.qtyStems, packSize: b ? 1 : l.packSize })),
         await available(season.id, tx),
       );
       const byClient = input.createdBy === "client";
@@ -346,7 +366,9 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
           pickupDate: input.pickupDate,
           pickupTime: input.pickupTime,
           pickupMethod: input.pickupMethod,
-          storageRequested: input.storage,
+          storageRequested: input.storage && !b,
+          bouquets: b?.count ?? null,
+          bouquetPrice: b?.price ?? null,
           commentClient: input.commentClient,
           commentInternal: input.commentInternal,
           ...(input.start && { confirmedAt: now, holdUntil: holdFrom(now, season), priceLockedAt: lockOnConfirm(season, now) }),
@@ -649,6 +671,7 @@ export type ItemsEdit = { existing: { itemId: string; qtyPacks: number }[]; adde
 export const editItems = (orderId: string, edit: ItemsEdit, actor: Actor) =>
   mutate(orderId, async (tx, o, season) => {
     if (actor.role !== "owner") fail("Состав меняет только владелец");
+    if (o.bouquets !== null) fail("Состав букетов здесь не меняется: отмените заказ и оформите заново во «Вручную»");
     if (!EDITABLE.includes(o.status)) fail(`Заказ в статусе «${STATUS_LABEL[o.status]}» не изменить`);
     const items = await itemRows(tx, o.id);
     const all = await tulips(tx);
@@ -801,11 +824,13 @@ export function orderView({ order: o, client, items, payments: pays, season, mon
     pickupMethod: o.pickupMethod,
     pickupHours: hoursFor(season.settings, o.pickupDate),
     balanceDue: balanceDue(season.settings),
+    bouquets: o.bouquets === null ? null : { count: o.bouquets, price: o.bouquetPrice ?? 0 },
   };
 }
 
 export const paidSql = sql<number>`coalesce((select sum(case when p.kind = 'refund' then -p.amount else p.amount end) from payments p where p.order_id = ${orders.id} and p.status = 'paid'), 0)::int`;
-export const packsSql = sql<number>`coalesce((select sum(i.qty_packs) from order_items i where i.order_id = ${orders.id}), 0)::int`;
+// packs of an order; a bouquet order has none, its `bouquets` says how many bouquets
+export const packsSql = sql<number>`coalesce((select sum(i.qty_packs) from order_items i where i.order_id = ${orders.id} and ${orders.bouquets} is null), 0)::int`;
 
 // Spec §5.4: by default active orders, nearest deadline first (hold, then pickup)
 export async function orderList(f: { seasonId: string; statuses: Status[]; q: string; pickupDate?: string }) {
@@ -827,6 +852,7 @@ export async function orderList(f: { seasonId: string; statuses: Status[]; q: st
       storageRequested: orders.storageRequested,
       paid: paidSql,
       packs: packsSql,
+      bouquets: orders.bouquets,
       name: clients.name,
       company: clients.company,
       phone: clients.phone,

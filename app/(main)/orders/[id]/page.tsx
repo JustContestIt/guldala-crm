@@ -25,11 +25,11 @@ import { left, payReady } from "@/lib/board";
 import { discountAmount } from "@/lib/calc";
 import { describeEvent } from "@/lib/events";
 import { LETTER_STATUSES } from "@/lib/letters";
-import { almatyDay, dm, dmhm, hhmm, prettyPhone, tenge } from "@/lib/format";
+import { almatyDay, dm, dmhm, hhmm, numbered, prettyPhone, tenge } from "@/lib/format";
 import { lineLabel } from "@/lib/colors";
 import { pctOptions } from "@/lib/settings";
 import { invoicePaidQ } from "@/lib/status";
-import { ORDER_TEMPLATES, orderText, type OrderTemplate } from "@/lib/templates";
+import { ORDER_TEMPLATES, orderText, recipe, type OrderTemplate } from "@/lib/templates";
 import { tulips } from "@/services/catalog";
 import { orderCard, orderView } from "@/services/orders";
 
@@ -57,7 +57,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
 
   const view = orderView(card);
   const templates = (Object.keys(ORDER_TEMPLATES) as OrderTemplate[])
-    .filter((k) => k !== "ready" || s.ready_status_enabled)
+    .filter((k) => (k !== "ready" || s.ready_status_enabled) && (k === "hold_expired") === (o.status === "expired"))
     .map((k) => ({ key: k, label: ORDER_TEMPLATES[k], text: orderText(k, view) }));
   const composer = (
     <section id="msg" className="card space-y-2">
@@ -172,13 +172,29 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       </section>
 
       <section className="card space-y-2">
-        <h2>Состав</h2>
+        <div className="flex items-center justify-between gap-3">
+          <h2>Состав</h2>
+          {/* printed for the warehouse: varieties by their shelf number (management 15.12.2026) */}
+          <a href={`/orders/${o.id}/nakladnaya`} target="_blank" className="btn min-h-9 shrink-0 text-xs">
+            Накладная
+          </a>
+        </div>
+        {o.bouquets !== null && (
+          // corporate bouquets (Nikita 15.12.2026): the agreed price of one; the lines below are one bouquet's varieties
+          <p className="flex justify-between gap-2 rounded-xl bg-mint px-3 py-2 text-sm text-accent-dark">
+            <span className="font-semibold">
+              Корпоративные букеты: {o.bouquets} шт × {tenge(o.bouquetPrice ?? 0)}
+              <span className="block font-normal">{recipe(view.lines)}</span>
+            </span>
+            <b className="tabular-nums">{tenge(o.bouquets * (o.bouquetPrice ?? 0))}</b>
+          </p>
+        )}
         <ul className="divide-y divide-line text-sm">
           {items.map((i) => (
             <li key={i.id} className="py-2">
               <div className="flex justify-between gap-2">
                 <span className={i.substituteName ? "text-muted line-through" : "font-medium"}>{i.name}</span>
-                <b className="tabular-nums">{tenge(i.lineTotal)}</b>
+                {o.bouquets === null && <b className="tabular-nums">{tenge(i.lineTotal)}</b>}
               </div>
               {i.substituteName && (
                 <p className="font-medium">
@@ -187,7 +203,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 </p>
               )}
               <p className="text-muted">
-                {i.qtyPacks} пач. × {i.packSize} шт × {tenge(i.unitPrice)}
+                {o.bouquets === null ? `${i.qtyPacks} пач. × ${i.packSize} шт × ${tenge(i.unitPrice)}` : `${i.packSize} в букете, всего ${i.qtyStems} шт`}
                 {i.issuedStems > 0 && o.status !== "issued" && ` · выдано ${i.issuedStems} шт`}
               </p>
             </li>
@@ -322,7 +338,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           </Sheet>
         )}
 
-        {editable && owner && (
+        {editable && owner && o.bouquets === null && (
           <Sheet label="Изменить состав">
             <ActionForm action={editItemsAction}>
               <input type="hidden" name="id" value={o.id} />
@@ -339,7 +355,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                     <option value="">+ добавить цвет</option>
                     {allProducts.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name} ({colorOf(p)})
+                        {numbered(p.name, p.number)} ({colorOf(p)})
                       </option>
                     ))}
                   </select>
@@ -362,7 +378,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                       <option value="">без замены</option>
                       {alts.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} ({colorOf(p)})
+                          {numbered(p.name, p.number)} ({colorOf(p)})
                         </option>
                       ))}
                     </select>

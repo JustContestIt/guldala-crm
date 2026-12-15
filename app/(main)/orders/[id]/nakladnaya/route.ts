@@ -1,0 +1,28 @@
+import { requireUser } from "@/lib/auth";
+import { almatyDay, dmy, hhmm, prettyPhone } from "@/lib/format";
+import { DELIVERY_NOTE, PLACE } from "@/lib/templates";
+import { orderCard } from "@/services/orders";
+import { waybillPdf } from "@/services/pdf";
+
+// «Накладная» in the order card: printed for the warehouse, varieties by their shelf number (management 15.12.2026)
+export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireUser();
+  const card = await orderCard((await params).id);
+  if (!card) return new Response("Заказ не найден", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+  const { order: o, client: c, items, money: m } = card;
+  const pdf = await waybillPdf({
+    number: o.number,
+    date: dmy(almatyDay(new Date())),
+    from: `Guldala Tulpan, ${PLACE}`,
+    to: [c.company, c.name, prettyPhone(c.phone)].filter(Boolean).join(", "),
+    pickup: `${o.pickupDate ? `${dmy(o.pickupDate)}${o.pickupTime ? ` ${hhmm(o.pickupTime)}` : ""}` : "дата не задана"}, ${o.pickupMethod === "delivery" ? `доставка (${DELIVERY_NOTE})` : "самовывоз"}`,
+    bouquets: o.bouquets,
+    lines: items.map((i) => ({ label: i.substituteName ?? i.name, packs: i.qtyPacks, per: i.packSize, stems: i.qtyStems })),
+    total: o.total,
+    paid: m.paid,
+    balance: m.balance,
+  });
+  return new Response(new Uint8Array(pdf), {
+    headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="nakladnaya-${o.number}.pdf"` },
+  });
+}

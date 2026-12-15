@@ -11,7 +11,7 @@ import { orderText } from "@/lib/templates";
 import { currentSeason, productOpts, seasonRules } from "@/services/catalog";
 import { CLIENT_TYPES } from "@/services/clients";
 import { expireHolds, orderCard, orderView } from "@/services/orders";
-import { Calculator } from "./Calculator";
+import { Calculator, DraftDone } from "./Calculator";
 
 export const metadata: Metadata = { title: "Заказ вручную" };
 
@@ -71,6 +71,7 @@ async function Created({ id }: { id: string }) {
           : null;
   return (
     <div className="space-y-4">
+      <DraftDone />
       <h1>Заказ вручную</h1>
       <section role="status" className="card space-y-2">
         <div className="flex items-center justify-between gap-2">

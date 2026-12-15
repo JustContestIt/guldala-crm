@@ -10,7 +10,11 @@ export const DELIVERY_NOTE = "обсуждаем отдельно с менед�
 
 // WhatsApp formatting: «•» items, *bold* sums and dates, blocks split by an empty line (Nikita 14.12.2026: «не просто кусок текста»)
 const line = (l: TLine) => `• ${l.name}: ${l.qtyPacks} пач. × ${l.packSize} шт × ${tenge(l.unitPrice)} = *${tenge(l.lineTotal)}*`;
-const short = (lines: TLine[]) => lines.map((l) => `${l.name} ${l.qtyPacks} пач.`).join(", ");
+// corporate bouquets (Nikita 15.12.2026): the lines are one bouquet's varieties, qtyPacks = bouquets, packSize = its flowers of the variety
+export const recipe = (lines: TLine[]) => `в каждом ${lines.reduce((a, l) => a + l.packSize, 0)} тюльпанов: ${lines.map((l) => `${l.name} × ${l.packSize}`).join(", ")}`;
+const short = (o: OrderView) => (o.bouquets ? `букеты ${o.bouquets.count} шт, ${recipe(o.lines)}` : o.lines.map((l) => `${l.name} ${l.qtyPacks} пач.`).join(", "));
+const items = (o: OrderView) =>
+  o.bouquets ? [`• Букеты: ${o.bouquets.count} шт × ${tenge(o.bouquets.price)} = *${tenge(o.bouquets.count * o.bouquets.price)}*`, `  ${recipe(o.lines)}`] : o.lines.map(line);
 
 export type OrderView = {
   number: string;
@@ -35,13 +39,16 @@ export type OrderView = {
   pickupMethod: "self_pickup" | "delivery";
   pickupHours: string;
   balanceDue?: string | null; // YYYY-MM-DD the rest is paid by (call 14.12.2026), none = at pickup
+  bouquets?: { count: number; price: number } | null; // corporate bouquets at an agreed price of one; none = packs
 };
 
 export const ORDER_TEMPLATES = {
   booking: "Подтверждение",
   payment_reminder: "Напомнить о предоплате",
+  balance_reminder: "Напомнить об остатке",
   pickup_reminder: "Накануне выдачи",
   ready: "Заказ собран",
+  hold_expired: "Бронь снята",
 } as const;
 export type OrderTemplate = keyof typeof ORDER_TEMPLATES;
 
@@ -77,7 +84,7 @@ export function orderText(key: OrderTemplate, o: OrderView): string {
       return [
         booked ? `*Подтверждение заказа ${o.number}*\nGuldala Tulpan, цены на ${dmy(o.priceDay)}` : `*Заказ ${o.number} принят*`,
         [
-          ...o.lines.map(line),
+          ...items(o),
           o.discount > 0 && `• Скидка: −${tenge(o.discount)}`,
           o.storageFee > 0 && `• Холодильник до вывоза, ${o.storageDays} дн.: ${tenge(o.storageFee)}`,
         ]
@@ -97,10 +104,28 @@ export function orderText(key: OrderTemplate, o: OrderView): string {
           : `Предоплата ${tenge(o.prepaymentDue)} по счёту Kaspi.${byCard(o)} ${ASK}.`;
       return `Напоминаем по заказу ${o.number}: бронь держится до ${o.holdUntil ? dmyhm(o.holdUntil) : "—"}. ${pay} После срока цветы вернутся в продажу.`;
     }
+    // the rest by the season's day (call 14.12.2026); goes by itself a few days before it (services/confirmations.ts)
+    case "balance_reminder": {
+      const pay =
+        o.invoice > 0
+          ? `Счёт Kaspi на ${tenge(o.invoice)} выставлен на номер ${o.phone}: оплатите его в приложении Kaspi.`
+          : `Готовы оплатить? Напишите сюда, и менеджер выставит счёт Kaspi.${byCard(o)}`;
+      return `Напоминаем по заказу ${o.number}: остаток оплаты *${tenge(o.balance)}*, ${rest(o)}.\n\n${pay}`;
+    }
+    // the day before pickup, by itself (Nikita 15.12.2026), in blocks like the booking: when and where, what, what to pay
     case "pickup_reminder":
-      return `Завтра ${pickup ?? ""} выдача заказа ${o.number}: ${short(o.lines)}. ${toPay(o.balance)}${o.balance > 0 ? " (нал или Kaspi)" : ""}.${byCard(o)} Теплица открыта ${o.pickupHours}.`;
+      return [
+        `*Завтра выдача заказа ${o.number}*`,
+        `Получение: ${pickup ? `*${pickup}*` : "дату согласуем"}, ${o.pickupMethod === "delivery" ? `доставка: ${DELIVERY_NOTE}` : `самовывоз: ${PLACE}`}\nТеплица открыта ${o.pickupHours}`,
+        o.bouquets ? `• Букеты: ${o.bouquets.count} шт, ${recipe(o.lines)}` : o.lines.map((l) => `• ${l.name}: ${l.qtyPacks} пач.`).join("\n"),
+        o.balance > 0 ? `К доплате: *${tenge(o.balance)}*, наличными или Kaspi.${byCard(o)}` : "Заказ оплачен полностью.",
+      ].join("\n\n");
+    // goes by itself when the order lands in «На выдачу» (Nikita 15.12.2026), maybe days ahead: so with its day
     case "ready":
-      return `Заказ ${o.number} собран и ждёт вас: ${short(o.lines)}. ${toPay(o.balance)}. Выдача ${o.pickupHours}, ${PLACE}.`;
+      return `Заказ ${o.number} собран и ждёт вас${pickup ? ` ${pickup}` : ""}: ${short(o)}. ${toPay(o.balance)}. Выдача ${o.pickupHours}, ${PLACE}.`;
+    // goes by itself after the booking runs out (Nikita 15.12.2026): the client is asked to book again, the bot takes the answer
+    case "hold_expired":
+      return `Бронь по заказу ${o.number} закончилась: предоплату мы не получили, и цветы вернулись в продажу (${short(o)}).\n\nХотите забронировать снова? Напишите сюда: проверим наличие и оформим заново по сегодняшней цене.`;
   }
 }
 
