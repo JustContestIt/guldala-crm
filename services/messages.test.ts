@@ -90,7 +90,7 @@ describe.skipIf(!enabled)("Wazzup webhooks", async () => {
     const actor = { id: "00000000-0000-4000-8000-000000000001", role: "operator" as const };
     await msg.sendMessage({ phone: `+${PHONE}`, text: "Сезон открыт", templateKey: "season_open" }, actor, sendAs("s1"));
     expect((await db.select().from(s.conversations))[0].assistantMutedAt).toBeNull();
-    await msg.sendMessage({ phone: `+${PHONE}`, text: "Договор пришлю сегодня", templateKey: "" }, actor, sendAs("s2"));
+    await msg.sendMessage({ phone: `+${PHONE}`, text: "Договор пришлю сегодня", templateKey: "message" }, actor, sendAs("s2")); // «Своё сообщение» in the client card
     expect((await db.select().from(s.conversations))[0].assistantMutedAt).not.toBeNull();
   });
 

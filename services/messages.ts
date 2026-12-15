@@ -61,8 +61,10 @@ export async function sendMessage(input: SendInput, actor: Actor | null, provide
   if (!phone) return { ok: false as const, error: "Телефон: казахстанский номер, +7 и 10 цифр" };
   if (!text) return { ok: false as const, error: "Пустое сообщение" };
 
-  // the manager answered: the chat leaves «Ждут менеджера»; her own words (not a template) quiet the bot, as from the phone
-  const { conversationId, chatId } = await whatsappConversation(phone, actor ? { handoffAt: null, ...(!input.templateKey && { assistantMutedAt: new Date() }) } : {});
+  // the manager answered: the chat leaves «Ждут менеджера»; her own words (not a template) quiet the bot, as from the phone.
+  // «Своё сообщение» in the client card sends the key "message"
+  const own = !input.templateKey || input.templateKey === "message";
+  const { conversationId, chatId } = await whatsappConversation(phone, actor ? { handoffAt: null, ...(own && { assistantMutedAt: new Date() }) } : {});
   const [msg] = await db
     .insert(messages)
     .values({ conversationId, direction: "out", author: actor ? "operator" : "system", text, status: "queued", templateKey: input.templateKey })
