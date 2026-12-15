@@ -1,5 +1,5 @@
 // WhatsApp dialog (spec §3.5, §12): Tatiana previews, edits and sends one message at a time; webhooks bring the rest
-import { and, asc, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { appState, clients, conversations, messages, orderEvents } from "@/db/schema";
 import { normalizePhone } from "@/lib/format";
@@ -106,6 +106,13 @@ export async function setAssistantMuted(conversationId: string, muted: boolean) 
     .update(conversations)
     .set(muted ? { assistantMutedAt: new Date() } : { assistantMutedAt: null, handoffAt: null })
     .where(eq(conversations.id, conversationId));
+}
+
+// «Включить бота во всех чатах» on «Клиенты» (Алиям 15.12.2026); chats still waiting for the manager after a handoff stay quiet
+const quiet = () => and(isNotNull(conversations.assistantMutedAt), isNull(conversations.handoffAt));
+export const mutedChats = async () => (await db.select({ n: count() }).from(conversations).where(quiet()))[0].n;
+export async function unmuteAll() {
+  return (await db.update(conversations).set({ assistantMutedAt: null }).where(quiet()).returning({ id: conversations.id })).length;
 }
 
 // ——— webhooks (spec §12) ———

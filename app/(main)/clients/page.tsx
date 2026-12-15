@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireUser } from "@/lib/auth";
 import { almatyDay, dm, prettyPhone, tenge } from "@/lib/format";
 import { currentSeason } from "@/services/catalog";
 import { CLIENT_TYPES, clientList, lapsedClients, SEGMENTS, SORTS, type ClientType, type Segment, type Sort } from "@/services/clients";
+import { mutedChats } from "@/services/messages";
+import { unmuteAllAction } from "../actions";
 
 export const metadata: Metadata = { title: "Клиенты" };
 
@@ -19,6 +22,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
   const q = sp.q ?? "";
   const sort = Object.hasOwn(SORTS, sp.sort ?? "") && sp.sort !== "name" ? (sp.sort as Sort) : null;
   const qs = new URLSearchParams(Object.entries({ seg, type, q, sort }).filter((e): e is [string, string] => !!e[1])).toString();
+  const muted = await mutedChats();
   const chips: [string, string][] = [["", "Все"], ["season", SEGMENTS.season], ["lapsed", "Брали в прошлом сезоне, в этом нет"], ["none", SEGMENTS.none]];
 
   return (
@@ -43,6 +47,16 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
             Выгрузить
           </a>
         </div>
+      )}
+      {muted > 0 && (
+        <ActionForm action={unmuteAllAction} className="card flex items-center justify-between gap-3 text-sm">
+          <span>
+            Бот молчит в чатах: {muted}. <span className="text-muted">Чаты, которые ждут менеджера, не включаются.</span>
+          </span>
+          <Submit className="btn shrink-0 px-3" confirm={`Включить бота во всех чатах, где он молчит (${muted})?`}>
+            Включить бота везде
+          </Submit>
+        </ActionForm>
       )}
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 no-scrollbar">
         {chips.map(([k, label]) => (

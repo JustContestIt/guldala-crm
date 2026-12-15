@@ -301,7 +301,7 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
     const [cl] = await db.select({ id: clients.id, name: clients.name, company: clients.company, phone: clients.phone }).from(clients).where(eq(clients.id, c.clientId));
     await notifyManager("Бот передал чат", handoffAlert(cl, reason));
     c.acted = true;
-    return { done: `Чат передан ${MANAGER.to}, дальше бот здесь молчит. Напиши клиенту одной фразой на его языке: «Передал ваш вопрос ${MANAGER.to} — она ответит вам».` };
+    return { done: `Чат передан ${MANAGER.to}, дальше бот здесь молчит. Напиши клиенту одной фразой на его языке: «Ваш вопрос передан ${MANAGER.to} — она вам ответит».` };
   },
 };
 
@@ -362,6 +362,7 @@ function payState(o: Parameters<typeof dueOf>[0] & { invoice: number }, due: str
 // What changes from chat to chat goes first in the input, after the cached instructions
 async function context(c: Ctx) {
   const [cl] = await db.select({ name: clients.name, company: clients.company }).from(clients).where(eq(clients.id, c.clientId));
+  const [conv] = await db.select({ handoff: conversations.handoffReason }).from(conversations).where(eq(conversations.id, c.conversationId));
   const list = await db
     .select({
       number: orders.number,
@@ -408,6 +409,10 @@ async function context(c: Ctx) {
       ? `Снятые брони (предоплату не получили, цветы вернулись в продажу, клиенту написали «Бронь снята»): ${lapsed
           .map((o) => `${o.number} — ${lapsedItems.filter((i) => i.orderId === o.id).map((i) => `${numbered(i.name, i.number)} ${i.packs} пач.`).join(", ")}`)
           .join("; ")}. Хочет вернуть — посчитай тот же состав через calculate (наличие и цена сегодняшние) и после «да» оформи новый заказ; старый номер не возобновляется.`
+      : "",
+    // the manager turned the bot back on after a handoff: without this it hands the old question over again (Алиям 15.12.2026)
+    conv?.handoff
+      ? `Раньше ты передал этот чат менеджеру (${conv.handoff}). Менеджер снова включил тебя: тот вопрос уже у менеджера — второй раз его не передавай и не пиши снова, что передал. Отвечай на новые сообщения клиента как обычно; handoff — только если этого требует новый вопрос.`
       : "",
     c.mode === "draft" ? `Режим черновиков: ответ сначала проверит менеджер, create_order недоступен — после «да» скажи, что ${MANAGER.who} оформит заказ по этой сводке и пришлёт подтверждение.` : "",
     c.greet?.first

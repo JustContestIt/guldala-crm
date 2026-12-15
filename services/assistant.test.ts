@@ -120,7 +120,7 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     const m = script([{ name: "handoff", args: { reason: "спрашивает про скидку" } }], "Передал ваш вопрос менеджеру Гульзире, она ответит.");
     await say("а скидка будет?", m.model);
     expect(sent).toEqual([`${BOT_GREETING}\n\nПередал ваш вопрос менеджеру Гульзире, она ответит.`]);
-    expect(m.outputs(1)[0].done).toContain("Передал ваш вопрос менеджеру Гульзире");
+    expect(m.outputs(1)[0].done).toContain("Ваш вопрос передан менеджеру Гульзире");
     expect((await conversation()).assistantMutedAt).not.toBeNull();
     const [client] = await db.select().from(s.clients);
     expect(client.notes).toMatch(/бот передал менеджеру: спрашивает про скидку$/);
@@ -144,6 +144,14 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     await receiveWebhook(handleWebhook({ messages: [{ messageId: "w-echo", channelId: CH, chatType: "whatsapp", chatId: PHONE, type: "text", text: "Добрый день!", isEcho: true }] }));
     expect(await waitingManager()).toEqual([]);
     expect((await conversation()).assistantMutedAt).not.toBeNull();
+
+    // the manager turns the bot back on: the old question stays hers, the bot isn't told to hand it over again (Алиям 15.12.2026)
+    const { setAssistantMuted } = await import("./messages");
+    await setAssistantMuted((await conversation()).id, false);
+    const back = script("Выдача с 24 февраля по 31 марта.");
+    await say("В какие дни выдача?", back.model);
+    expect(back.asked[0].input[0]).toMatchObject({ content: expect.stringContaining("Раньше ты передал этот чат менеджеру (спрашивает про скидку)") });
+    expect(sent.at(-1)).toBe("Выдача с 24 февраля по 31 марта.");
   });
 
   it("greets again on a new Almaty day, by name; a Kazakh writer gets the Kazakh greeting", async () => {

@@ -7,7 +7,7 @@ import { dm, normalizePhone } from "@/lib/format";
 import { day, hm, int, oneOf, str, uuid, type FormState } from "@/lib/form";
 import { messaging } from "@/integrations/messaging";
 import { CLIENT_TYPES, updateClient, type ClientType } from "@/services/clients";
-import { deleteDraft, sendDraft, sendMessage, setAssistantMuted } from "@/services/messages";
+import { deleteDraft, sendDraft, sendMessage, setAssistantMuted, unmuteAll } from "@/services/messages";
 import { STATUS_LABEL } from "@/lib/status";
 import { sendConfirmation } from "@/services/confirmations";
 import * as o from "@/services/orders";
@@ -261,4 +261,11 @@ export const muteAction = logged("Бот в чате: молчит или отв
   const muted = fd.get("muted") === "1";
   await setAssistantMuted(id, muted);
   return (refresh(), { ok: muted ? "Бот молчит в этом чате" : "Бот снова отвечает в этом чате" });
+});
+
+// «Включить бота везде» on «Клиенты»: every chat the bot went quiet in, except those waiting for the manager
+export const unmuteAllAction = logged("Бот во всех чатах: включить", async (): Promise<FormState> => {
+  await requireUser();
+  const n = await unmuteAll();
+  return (refresh(), { ok: n ? `Бот снова отвечает в чатах: ${n}` : "Бот уже отвечает во всех чатах" });
 });
