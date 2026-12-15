@@ -63,15 +63,23 @@ export const respond: Model = async ({ model, effort, instructions, input, tools
 };
 
 // A client's voice message as text (Nikita 12.12.2026): OpenAI's newest speech model, the language found by itself (Russian
-// or Kazakh). The file is Wazzup's contentUri; OpenAI tells the format by the name, WhatsApp's voice notes are ogg
+// or Kazakh). The file is Wazzup's contentUri; OpenAI tells the format by the file's name
 const AUDIO = ["flac", "mp3", "mp4", "mpeg", "mpga", "m4a", "ogg", "wav", "webm"];
+const BY_TYPE: Record<string, string> = { "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/ogg": "ogg", "audio/opus": "ogg", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/wav": "wav", "audio/x-wav": "wav", "audio/webm": "webm", "audio/flac": "flac" };
 export const TRANSCRIBE_MODEL = "gpt-transcribe";
+
+// The name by what the file is: Wazzup's store serves voice notes as audio/mpeg at an address without an extension,
+// and «voice.ogg» for an mp3 was «corrupted or unsupported» to OpenAI (15.12.2026)
+export function audioName(contentType: string | null, uri: string) {
+  const byType = BY_TYPE[contentType?.split(";")[0].trim().toLowerCase() ?? ""];
+  const ext = new URL(uri).pathname.split(".").pop()?.toLowerCase() ?? "";
+  return `voice.${byType ?? (AUDIO.includes(ext) ? ext : "ogg")}`;
+}
 
 export async function transcribe(uri: string): Promise<string> {
   const res = await fetch(uri, { signal: AbortSignal.timeout(30_000) });
   if (!res.ok) throw new Error(`аудио не скачалось: ${res.status}`);
-  const ext = new URL(uri).pathname.split(".").pop()?.toLowerCase() ?? "";
-  const file = await toFile(res, `voice.${AUDIO.includes(ext) ? ext : "ogg"}`);
+  const file = await toFile(res, audioName(res.headers.get("content-type"), uri));
   const r = await openai().audio.transcriptions.create({ model: TRANSCRIBE_MODEL, file });
   console.log(`[openai] ${TRANSCRIBE_MODEL}: ${r.text.length} chars`);
   return r.text.trim();
