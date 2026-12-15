@@ -116,15 +116,15 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     expect(sent).toEqual([BOT_GREETING]);
   });
 
-  it("«а скидка будет?» → handoff: the chat goes quiet, the manager gets a note, «Ждут менеджера» and a Telegram alert", async () => {
-    const m = script([{ name: "handoff", args: { reason: "спрашивает про скидку" } }], "Передал ваш вопрос менеджеру Гульзире, она ответит.");
+  it("«а скидка будет?» → handoff: a note, «Ждут менеджера», a Telegram alert; the bot keeps answering until the manager writes", async () => {
+    const m = script([{ name: "handoff", args: { reason: "спрашивает про скидку" } }], "Ваш вопрос передан менеджеру Гульзире — она вам ответит.");
     await say("а скидка будет?", m.model);
-    expect(sent).toEqual([`${BOT_GREETING}\n\nПередал ваш вопрос менеджеру Гульзире, она ответит.`]);
-    expect(m.outputs(1)[0].done).toContain("Ваш вопрос передан менеджеру Гульзире");
-    expect((await conversation()).assistantMutedAt).not.toBeNull();
+    expect(sent).toEqual([`${BOT_GREETING}\n\nВаш вопрос передан менеджеру Гульзире — она вам ответит.`]);
+    expect(m.outputs(1)[0].done).toContain("На другие вопросы клиента отвечай сам");
+    expect((await conversation()).assistantMutedAt).toBeNull();
     const [client] = await db.select().from(s.clients);
     expect(client.notes).toMatch(/бот передал менеджеру: спрашивает про скидку$/);
-    const { waitingManager } = await import("./messages");
+    const { setAssistantMuted, waitingManager } = await import("./messages");
     expect(await waitingManager()).toMatchObject([{ id: client.id, reason: "спрашивает про скидку" }]);
     // no Telegram token here: nothing is sent, the journal says why and keeps the alert's text
     const [alert] = await db.select().from(s.journal).where(eq(s.journal.source, "telegram"));
@@ -133,25 +133,30 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     const [reply] = await db.select().from(s.messages).where(eq(s.messages.author, "assistant"));
     expect(reply).toMatchObject({ status: "sent", direction: "out" });
 
-    const log = vi.spyOn(console, "log");
-    await say("алло?", m.model); // muted: no model call, no answer — and the log says why
-    expect(m.asked).toHaveLength(2);
-    expect(sent).toHaveLength(1);
-    expect(log.mock.calls.flat().join(" ")).toContain("[assistant] no answer: чат выключен");
-    log.mockRestore();
+    // the client asks something else while waiting: the bot answers it and knows the discount is the manager's (Алиям 15.12.2026)
+    const next = script("Выдача с 24 февраля по 31 марта.");
+    await say("В какие дни выдача?", next.model);
+    expect(next.asked[0].input[0]).toMatchObject({ content: expect.stringContaining("Раньше ты передал менеджеру вопрос клиента (спрашивает про скидку)") });
+    expect(sent.at(-1)).toBe("Выдача с 24 февраля по 31 марта.");
+    expect(await waitingManager()).toHaveLength(1); // still hers
 
-    // the manager answers from the phone: the chat leaves «Ждут менеджера», the bot stays quiet
+    // the manager answers from the phone: the chat leaves «Ждут менеджера» and the bot goes quiet
     await receiveWebhook(handleWebhook({ messages: [{ messageId: "w-echo", channelId: CH, chatType: "whatsapp", chatId: PHONE, type: "text", text: "Добрый день!", isEcho: true }] }));
     expect(await waitingManager()).toEqual([]);
     expect((await conversation()).assistantMutedAt).not.toBeNull();
+    const log = vi.spyOn(console, "log");
+    const quiet = script("—");
+    await say("алло?", quiet.model); // muted: no model call, no answer — and the log says why
+    expect(quiet.asked).toHaveLength(0);
+    expect(log.mock.calls.flat().join(" ")).toContain("[assistant] no answer: чат выключен");
+    log.mockRestore();
 
-    // the manager turns the bot back on: the old question stays hers, the bot isn't told to hand it over again (Алиям 15.12.2026)
-    const { setAssistantMuted } = await import("./messages");
+    // turned back on: still told the old question is the manager's
     await setAssistantMuted((await conversation()).id, false);
-    const back = script("Выдача с 24 февраля по 31 марта.");
-    await say("В какие дни выдача?", back.model);
-    expect(back.asked[0].input[0]).toMatchObject({ content: expect.stringContaining("Раньше ты передал этот чат менеджеру (спрашивает про скидку)") });
-    expect(sent.at(-1)).toBe("Выдача с 24 февраля по 31 марта.");
+    const back = script("Белых мало.");
+    await say("А белые есть?", back.model);
+    expect(back.asked[0].input[0]).toMatchObject({ content: expect.stringContaining("второй раз его не передавай") });
+    expect(sent.at(-1)).toBe("Белых мало.");
   });
 
   it("greets again on a new Almaty day, by name; a Kazakh writer gets the Kazakh greeting", async () => {
@@ -228,11 +233,13 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     expect(err.run).toMatchObject({ outcome: "error", reason: "429 You exceeded your current quota", steps: [] });
 
     await setMode("auto");
-    await say("позовите менеджера", script([{ name: "handoff", args: { reason: "просит менеджера" } }], "Передал менеджеру.").model);
+    await say("позовите менеджера", script([{ name: "handoff", args: { reason: "просит менеджера" } }], "Ваш вопрос передан менеджеру.").model);
+    const { setAssistantMuted } = await import("./messages");
+    await setAssistantMuted((await conversation()).id, true);
     await say("алло?", script("—").model);
     const [quiet] = await runLog({ only: "silent" });
     expect(quiet.run).toMatchObject({ outcome: "silent", reason: "чат выключен" });
-    expect((await runLog({ only: "handoff" })).map((r) => r.run.steps[0].calls[0].result)).toEqual([{ done: expect.stringContaining("Чат передан менеджеру Гульзире") }]);
+    expect((await runLog({ only: "handoff" })).map((r) => r.run.steps[0].calls[0].result)).toEqual([{ done: expect.stringContaining("Вопрос передан менеджеру Гульзире") }]);
     expect(await runLog({ conversationId: (await conversation()).id })).toHaveLength(5);
   });
 

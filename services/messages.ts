@@ -61,8 +61,8 @@ export async function sendMessage(input: SendInput, actor: Actor | null, provide
   if (!phone) return { ok: false as const, error: "Телефон: казахстанский номер, +7 и 10 цифр" };
   if (!text) return { ok: false as const, error: "Пустое сообщение" };
 
-  // the manager answered: the chat leaves «Ждут менеджера»
-  const { conversationId, chatId } = await whatsappConversation(phone, actor ? { handoffAt: null } : {});
+  // the manager answered: the chat leaves «Ждут менеджера»; her own words (not a template) quiet the bot, as from the phone
+  const { conversationId, chatId } = await whatsappConversation(phone, actor ? { handoffAt: null, ...(!input.templateKey && { assistantMutedAt: new Date() }) } : {});
   const [msg] = await db
     .insert(messages)
     .values({ conversationId, direction: "out", author: actor ? "operator" : "system", text, status: "queued", templateKey: input.templateKey })
@@ -100,7 +100,7 @@ export async function deleteDraft(id: string) {
   return r.length ? { ok: true as const } : { ok: false as const, error: "Черновик уже отправлен или удалён" };
 }
 
-// «Бот молчит» in one chat: set by the manager's echo and by handoff, lifted by the button in the client card (spec §19)
+// «Бот молчит» in one chat: set when the manager writes herself (from the phone or the CRM), lifted by the button in the client card (spec §19)
 export async function setAssistantMuted(conversationId: string, muted: boolean) {
   await db
     .update(conversations)

@@ -105,7 +105,7 @@ const TOOLS: Tool[] = [
   {
     name: "handoff",
     description:
-      `Передать чат ${MANAGER.to}: скидки, доставка, сроки, просьба позвать человека, жалоба, изменение или отмена оформленного заказа, возврат, факт о хозяйстве, которого нет в базе знаний. Не для помощи с выбором, не для вопросов о цветах, ценах и заказе и не для предоплаты (ready_to_pay). После вызова бот в этом чате молчит.`,
+      `Передать чат ${MANAGER.to}: скидки, доставка, сроки, просьба позвать человека, жалоба, изменение или отмена оформленного заказа, возврат, факт о хозяйстве, которого нет в базе знаний. Не для помощи с выбором, не для вопросов о цветах, ценах и заказе и не для предоплаты (ready_to_pay). После вызова отвечай на другие вопросы клиента как обычно: бот замолчит, когда менеджер напишет клиенту сам.`,
     parameters: object({ reason: { type: "string", description: "о чём клиент спрашивает — коротко, для менеджера" } }),
   },
   {
@@ -289,7 +289,7 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
     const reason = str(a.reason, 300) || "без причины";
     await db
       .update(conversations)
-      .set({ assistantMutedAt: new Date(), handoffAt: new Date(), handoffReason: reason, followUpAt: null })
+      .set({ handoffAt: new Date(), handoffReason: reason, followUpAt: null }) // the bot keeps answering the rest until the manager writes (Nikita 15.12.2026)
       .where(eq(conversations.id, c.conversationId));
     // the manager's note in the client card, «Ждут менеджера» on «Сегодня» and a Telegram alert (14.12.2026)
     const note = `${dmhm(new Date())} бот передал менеджеру: ${reason}`;
@@ -301,7 +301,7 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
     const [cl] = await db.select({ id: clients.id, name: clients.name, company: clients.company, phone: clients.phone }).from(clients).where(eq(clients.id, c.clientId));
     await notifyManager("Бот передал чат", handoffAlert(cl, reason));
     c.acted = true;
-    return { done: `Чат передан ${MANAGER.to}, дальше бот здесь молчит. Напиши клиенту одной фразой на его языке: «Ваш вопрос передан ${MANAGER.to} — она вам ответит».` };
+    return { done: `Вопрос передан ${MANAGER.to}. Напиши клиенту одной фразой на его языке: «Ваш вопрос передан ${MANAGER.to} — она вам ответит». На другие вопросы клиента отвечай сам, как обычно.` };
   },
 };
 
@@ -410,9 +410,9 @@ async function context(c: Ctx) {
           .map((o) => `${o.number} — ${lapsedItems.filter((i) => i.orderId === o.id).map((i) => `${numbered(i.name, i.number)} ${i.packs} пач.`).join(", ")}`)
           .join("; ")}. Хочет вернуть — посчитай тот же состав через calculate (наличие и цена сегодняшние) и после «да» оформи новый заказ; старый номер не возобновляется.`
       : "",
-    // the manager turned the bot back on after a handoff: without this it hands the old question over again (Алиям 15.12.2026)
+    // after a handoff the old question is the manager's: without this the bot hands it over again on every message (Алиям 15.12.2026)
     conv?.handoff
-      ? `Раньше ты передал этот чат менеджеру (${conv.handoff}). Менеджер снова включил тебя: тот вопрос уже у менеджера — второй раз его не передавай и не пиши снова, что передал. Отвечай на новые сообщения клиента как обычно; handoff — только если этого требует новый вопрос.`
+      ? `Раньше ты передал менеджеру вопрос клиента (${conv.handoff}). Он у менеджера: второй раз его не передавай и не пиши снова, что передал; спросит о нём ещё — скажи, что менеджер ответит. На другие вопросы отвечай сам, как обычно; handoff — только если этого требует новый вопрос.`
       : "",
     c.mode === "draft" ? `Режим черновиков: ответ сначала проверит менеджер, create_order недоступен — после «да» скажи, что ${MANAGER.who} оформит заказ по этой сводке и пришлёт подтверждение.` : "",
     c.greet?.first

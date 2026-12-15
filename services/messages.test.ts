@@ -86,6 +86,14 @@ describe.skipIf(!enabled)("Wazzup webhooks", async () => {
     expect(conv.assistantMutedAt).not.toBeNull();
   });
 
+  it("the manager's own words from the CRM quiet the bot, a template doesn't (15.12.2026)", async () => {
+    const actor = { id: "00000000-0000-4000-8000-000000000001", role: "operator" as const };
+    await msg.sendMessage({ phone: `+${PHONE}`, text: "Сезон открыт", templateKey: "season_open" }, actor, sendAs("s1"));
+    expect((await db.select().from(s.conversations))[0].assistantMutedAt).toBeNull();
+    await msg.sendMessage({ phone: `+${PHONE}`, text: "Договор пришлю сегодня", templateKey: "" }, actor, sendAs("s2"));
+    expect((await db.select().from(s.conversations))[0].assistantMutedAt).not.toBeNull();
+  });
+
   it("«Включить бота везде» turns on every quiet chat except one waiting for the manager", async () => {
     await receive({ messages: [wa("w1", "Здравствуйте"), wa("w2", "Добрый день", { isEcho: true }), wa("w3", "Привет", { chatId: "77010000001" })] });
     const [waiting] = await db.select().from(s.conversations).where(eq(s.conversations.externalId, "77010000001"));
