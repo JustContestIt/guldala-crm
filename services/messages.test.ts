@@ -98,11 +98,11 @@ describe.skipIf(!enabled)("Wazzup webhooks", async () => {
     await receive({ messages: [wa("w1", "Здравствуйте"), wa("w2", "Добрый день", { isEcho: true }), wa("w3", "Привет", { chatId: "77010000001" })] });
     const [waiting] = await db.select().from(s.conversations).where(eq(s.conversations.externalId, "77010000001"));
     await db.update(s.conversations).set({ assistantMutedAt: new Date(), handoffAt: new Date() }).where(eq(s.conversations.id, waiting.id));
-    expect(await msg.mutedChats()).toBe(1);
+    expect((await msg.mutedChats()).map((c) => c.phone)).toEqual([`+${PHONE}`]);
     expect(await msg.unmuteAll()).toBe(1);
     const rows = await db.select().from(s.conversations).orderBy(asc(s.conversations.externalId));
     expect(rows.map((r) => [r.externalId, !!r.assistantMutedAt])).toEqual([["77010000001", true], [PHONE, false]]);
-    expect(await msg.mutedChats()).toBe(0);
+    expect(await msg.mutedChats()).toEqual([]);
   });
 
   it("moves statuses forward only and explains errors in words", async () => {

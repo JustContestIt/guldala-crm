@@ -2,11 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { requireUser } from "@/lib/auth";
-import { almatyDay, dm, prettyPhone, tenge } from "@/lib/format";
+import { almatyDay, dm, dmhm, prettyPhone, tenge } from "@/lib/format";
 import { currentSeason } from "@/services/catalog";
 import { CLIENT_TYPES, clientList, lapsedClients, SEGMENTS, SORTS, type ClientType, type Segment, type Sort } from "@/services/clients";
 import { mutedChats } from "@/services/messages";
-import { unmuteAllAction } from "../actions";
+import { muteAction, unmuteAllAction } from "../actions";
 
 export const metadata: Metadata = { title: "Клиенты" };
 
@@ -48,15 +48,37 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
           </a>
         </div>
       )}
-      {muted > 0 && (
-        <ActionForm action={unmuteAllAction} className="card flex items-center justify-between gap-3 text-sm">
-          <span>
-            Бот молчит в чатах: {muted}. <span className="text-muted">Чаты, которые ждут менеджера, не включаются.</span>
-          </span>
-          <Submit className="btn shrink-0 px-3" confirm={`Включить бота во всех чатах, где он молчит (${muted})?`}>
-            Включить бота везде
-          </Submit>
-        </ActionForm>
+      {muted.length > 0 && (
+        <div className="card space-y-2 text-sm">
+          <ActionForm action={unmuteAllAction} className="flex items-center justify-between gap-3">
+            <span>
+              Бот молчит в чатах: {muted.length}. <span className="text-muted">Чаты, которые ждут менеджера, не включаются.</span>
+            </span>
+            <Submit className="btn shrink-0 px-3" confirm={`Включить бота во всех чатах, где он молчит (${muted.length})?`}>
+              Включить бота везде
+            </Submit>
+          </ActionForm>
+          {/* which chats, each switched on by itself (Алиям 16.12.2026) */}
+          <details>
+            <summary className="cursor-pointer text-accent">Показать, в каких чатах</summary>
+            <ul className="mt-2 divide-y divide-line">
+              {muted.map((c) => (
+                <li key={c.conversationId} className="flex items-center gap-3 py-2">
+                  <Link href={`/clients/${c.id}#chat`} className="min-w-0 flex-1">
+                    <span className="font-semibold">{who(c)}</span>
+                    <span className="block text-muted">молчит с {dmhm(c.mutedAt!)}</span>
+                  </Link>
+                  <ActionForm action={muteAction} className="shrink-0" toast>
+                    <input type="hidden" name="conversationId" value={c.conversationId} />
+                    <Submit name="muted" value="0" className="btn-primary min-h-9 px-3 text-xs">
+                      Включить
+                    </Submit>
+                  </ActionForm>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </div>
       )}
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 no-scrollbar">
         {chips.map(([k, label]) => (

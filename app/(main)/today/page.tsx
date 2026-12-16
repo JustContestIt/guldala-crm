@@ -11,7 +11,8 @@ import { lineLabel } from "@/services/settings";
 export const metadata: Metadata = { title: "Сегодня" };
 
 // Spec §5.1 after the board: order counters live on the board, here only what the board doesn't show
-export default async function TodayPage() {
+export default async function TodayPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const onlyMuted = (await searchParams).wrote === "muted";
   const season = await currentSeason();
   if (!season)
     return (
@@ -29,6 +30,9 @@ export default async function TodayPage() {
     waitingManager(),
   ]);
   const label = (c: { company: string | null; name: string; phone: string }) => c.company || c.name || prettyPhone(c.phone);
+  // only the chats the bot is quiet in: with a hundred a day the manager won't scroll to them (Алиям 16.12.2026)
+  const quiet = wrote.filter((w) => w.mutedAt);
+  const shown = onlyMuted ? quiet : wrote;
   // a color × type opens into its varieties, each with its own count, as on the Склад (Nikita 12.12.2026)
   const byLine = Map.groupBy(
     stock.filter((r) => r.product.isActive),
@@ -117,11 +121,27 @@ export default async function TodayPage() {
         </div>
       </section>
 
-      <section className="card space-y-2">
+      <section id="wrote" className="card space-y-2">
         <h2>Написали, но заказа нет</h2>
         <p className="text-sm text-muted">За последние сутки, без активного заказа в этом сезоне.</p>
+        <nav className="flex gap-2" aria-label="Фильтр">
+          {(
+            [
+              ["", `Все: ${wrote.length}`],
+              ["muted", `Бот молчит: ${quiet.length}`],
+            ] as const
+          ).map(([k, t]) => (
+            <Link
+              key={k}
+              href={k ? "/today?wrote=muted#wrote" : "/today#wrote"}
+              className={`rounded-full border px-3 py-1 text-sm ${(onlyMuted ? "muted" : "") === k ? "border-accent bg-mint text-accent-dark" : "border-line bg-white"}`}
+            >
+              {t}
+            </Link>
+          ))}
+        </nav>
         <ul className="divide-y divide-line text-sm">
-          {wrote.map((w) => (
+          {shown.map((w) => (
             <li key={w.id}>
               <Link href={`/clients/${w.id}#chat`} className="flex items-baseline justify-between gap-2 py-2">
                 <span className="text-accent underline">{label(w)}</span>
@@ -132,7 +152,7 @@ export default async function TodayPage() {
               </Link>
             </li>
           ))}
-          {!wrote.length && <li className="py-2 text-muted">Никого</li>}
+          {!shown.length && <li className="py-2 text-muted">Никого</li>}
         </ul>
       </section>
     </div>

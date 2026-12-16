@@ -48,7 +48,11 @@ export type Waybill = {
   to: string; // the client: company, name, phone
   pickup: string;
   bouquets: number | null; // corporate bouquets: how many; the lines are one bouquet's varieties
-  lines: { label: string; packs: number; per: number; stems: number }[]; // label «09 Strong Love»; per = flowers in a pack (or in a bouquet)
+  bouquetPrice: number | null; // the agreed price of one bouquet
+  // label «09 Strong Love»; per = flowers in a pack (or in a bouquet); price = of one flower, sum = of the line (0 in bouquets)
+  lines: { label: string; packs: number; per: number; stems: number; price: number; sum: number }[];
+  discount: number;
+  storageFee: number;
   total: number;
   paid: number;
   balance: number;
@@ -61,7 +65,7 @@ export const splitLabel = (label: string) => {
 };
 
 // «Накладная»: what the warehouse hands out, by the shelf number (management 15.12.2026). Our own form until Алиям sends
-// what it must hold: no prices per line, the sum and what is left to pay at the gate, signatures
+// what it must hold: the price of a flower and the line's sum (Алиям 16.12.2026), the order's sum and what is left to pay at the gate, signatures
 export const waybillPdf = (w: Waybill) =>
   pdf(`Накладная ${w.number}`, (doc) => {
     const L = 56;
@@ -74,26 +78,36 @@ export const waybillPdf = (w: Waybill) =>
       ["Получение", w.pickup],
     ])
       doc.font(BOLD).text(`${k}: `, { continued: true }).font(REGULAR).text(v);
-    if (w.bouquets) doc.moveDown(0.4).font(BOLD).text(`Корпоративные букеты: ${num(w.bouquets)} шт, в каждом ${num(w.lines.reduce((a, l) => a + l.per, 0))} тюльпанов`);
+    if (w.bouquets)
+      doc
+        .moveDown(0.4)
+        .font(BOLD)
+        .text(`Корпоративные букеты: ${num(w.bouquets)} шт${w.bouquetPrice ? ` по ${tenge(w.bouquetPrice)}` : ""}, в каждом ${num(w.lines.reduce((a, l) => a + l.per, 0))} тюльпанов`);
     doc.moveDown(0.8);
 
     // the table: the number first and big, it is what the shelf says
-    const cols = [
-      { t: "№", w: 44, a: "left" },
-      { t: "Сорт", w: W - 44 - 3 * 76, a: "left" },
-      { t: w.bouquets ? "Букетов" : "Пачек", w: 76, a: "right" },
-      { t: w.bouquets ? "В букете" : "В пачке", w: 76, a: "right" },
-      { t: "Штук", w: 76, a: "right" },
-    ] as const;
+    // a bouquet's price is the bouquet's, not its flowers': no price columns then
+    const n = w.bouquets ? 76 : 52;
+    const priced = w.bouquets ? [] : [{ t: "Цена/шт", w: 62, a: "right" }, { t: "Сумма", w: 80, a: "right" }];
+    const cols: { t: string; w: number; a: "left" | "right" }[] = [
+      { t: "№", w: 40, a: "left" },
+      { t: "Сорт", w: W - 40 - 3 * n - priced.reduce((a, c) => a + c.w, 0), a: "left" },
+      { t: w.bouquets ? "Букетов" : "Пачек", w: n, a: "right" },
+      { t: w.bouquets ? "В букете" : "В пачке", w: n, a: "right" },
+      { t: "Штук", w: n, a: "right" },
+      ...(priced as typeof cols),
+    ];
     const row = (cells: string[], bold: boolean) => {
       const y = doc.y;
       let x = L;
+      let bottom = y; // the tallest cell: a long name wraps
       cells.forEach((c, i) => {
         doc.font(bold || i === 0 ? BOLD : REGULAR).fontSize(i === 0 && !bold ? 13 : 10.5);
         doc.text(c, x + 4, y + (i === 0 && !bold ? 3 : 5), { width: cols[i].w - 8, align: cols[i].a });
+        bottom = Math.max(bottom, doc.y);
         x += cols[i].w;
       });
-      const h = Math.max(24, doc.y - y + 4);
+      const h = Math.max(24, bottom - y + 4);
       doc.moveTo(L, y + h).lineTo(L + W, y + h).lineWidth(0.5).strokeColor("#999").stroke();
       doc.x = L;
       doc.y = y + h;
@@ -102,12 +116,15 @@ export const waybillPdf = (w: Waybill) =>
     row(cols.map((c) => c.t), true);
     for (const l of w.lines) {
       const { no, name } = splitLabel(l.label);
-      row([no || "—", name, num(l.packs), num(l.per), num(l.stems)], false);
+      row([no || "—", name, num(l.packs), num(l.per), num(l.stems), ...(w.bouquets ? [] : [tenge(l.price), tenge(l.sum)])], false);
     }
     const stems = w.lines.reduce((a, l) => a + l.stems, 0);
     const packs = w.bouquets ? `${num(w.bouquets)} букетов` : `${num(w.lines.reduce((a, l) => a + l.packs, 0))} пач.`;
     doc.moveDown(0.5).font(BOLD).text(`Итого: ${packs}, ${num(stems)} шт`, L);
-    doc.font(REGULAR).text(`Сумма заказа ${tenge(w.total)} · оплачено ${tenge(w.paid)} · ${w.balance > 0 ? `к доплате при выдаче ${tenge(w.balance)}` : "оплачен полностью"}`);
+    doc.font(REGULAR);
+    if (w.discount) doc.text(`Скидка: −${tenge(w.discount)}`);
+    if (w.storageFee) doc.text(`Холодильник: ${tenge(w.storageFee)}`);
+    doc.text(`Сумма заказа ${tenge(w.total)} · оплачено ${tenge(w.paid)} · ${w.balance > 0 ? `к доплате при выдаче ${tenge(w.balance)}` : "оплачен полностью"}`);
 
     doc.moveDown(3);
     const y = doc.y;
