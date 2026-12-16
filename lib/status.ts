@@ -14,10 +14,10 @@ const NEXT: Record<Status, Status[]> = {
 export const canMove = (from: Status, to: Status) => NEXT[from].includes(to);
 
 export const STATUS_LABEL: Record<Status, string> = {
-  new: "Новый",
+  new: "Заказ оформлен", // «Новый» is the inquiry without an order now (Алиям 16.12.2026)
   confirmed: "Бронь",
   prepaid: "Предоплачен",
-  ready: "На выдачу",
+  ready: "Готов к выдаче",
   issued: "Выдан",
   expired: "Бронь истекла",
   cancelled: "Отменён",
@@ -25,7 +25,7 @@ export const STATUS_LABEL: Record<Status, string> = {
 
 // Under each board column: why a card is here and what to do with it (Nikita 09.11.2026: «не понятно, что куда класть и почему»)
 export const STATUS_HINT: Record<Status, string> = {
-  new: "Заявка с сайта, от бота или ваша. Товар ещё не отложен: проверьте состав и подтвердите.",
+  new: "Заказ с сайта или от бота. Товар ещё не отложен: проверьте наличие, согласуйте с клиентом и подтвердите.",
   confirmed: "Товар отложен. Выставьте счёт Kaspi на предоплату; деньги пришли — «Оплачено». Не оплатят в срок — бронь снимется сама.",
   prepaid: "Предоплата получена или заказ без предоплаты. Соберите заказ к дню выдачи; остаток — до срока второй оплаты из настроек сезона, иначе при выдаче.",
   ready: "Заказ собран и ждёт клиента. Забрал — «Выдать», остаток берём при выдаче.",

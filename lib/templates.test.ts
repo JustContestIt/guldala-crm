@@ -37,7 +37,7 @@ describe("orderText", () => {
     expect(t).toMatch(/• Красный классический: 4 пач\. × 30 шт × 200\s₸ = \*24\s000\s₸\*\n/);
     expect(t).toMatch(/\n\nИтого: \*42\s000\s₸\*\nПредоплата 40 %: \*16\s800\s₸\*\nОстаток: \*25\s200\s₸\*, при выдаче\n\n/);
     expect(t).toMatch(/Бронь до \*24\.10\.2026 18:00\*\. Чтобы её закрепить, внесите предоплату 40 % — \*16\s800\s₸\*/);
-    expect(t).toContain("Готовы внести предоплату? Напишите сюда, и менеджер выставит счёт Kaspi."); // the invoice is the manager's (10.12.2026)
+    expect(t).toMatch(/снимется сама\.\n\n\*Готовы внести предоплату\?\* Напишите сюда, и менеджер выставит счёт Kaspi\.$/); // the invoice is the manager's (10.12.2026), the question last (16.12.2026)
     expect(t).toContain("Получение: *06.03.2027 14:30*, самовывоз: с. Бесагаш");
     expect(t).not.toContain("Холодильник");
   });
@@ -54,7 +54,7 @@ describe("orderText", () => {
 
   it("booking of an unconfirmed order without date promises nothing", () => {
     const t = orderText("booking", { ...o, holdUntil: null, pickupDate: null, discount: 2_000 });
-    expect(t).toContain("Проверим наличие и подтвердим бронь. Готовы внести предоплату? Напишите сюда, и менеджер выставит счёт Kaspi на номер +77770000001.");
+    expect(t).toMatch(/Проверим наличие и подтвердим бронь\.\n\n\*Готовы внести предоплату\?\* Напишите сюда, и менеджер выставит счёт Kaspi на номер \+77770000001\.$/);
     expect(t).toContain("*Заказ T-2027-0042 принят*");
     expect(t).toContain("Получение: дату согласуем");
     expect(t).toMatch(/• Скидка: −2\s000/);

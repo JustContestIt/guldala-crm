@@ -29,7 +29,7 @@ const updatedAt = () =>
     .$onUpdate(() => new Date());
 
 export const userRole = pgEnum("user_role", ["owner", "operator"]);
-export const clientType = pgEnum("client_type", ["flower_shop", "reseller", "landscaper", "private", "other"]);
+export const clientType = pgEnum("client_type", ["flower_shop", "reseller", "landscaper", "corporate", "greenhouse", "private", "other"]);
 export const clientSource = pgEnum("client_source", ["order", "inbound_message", "import", "manual"]);
 export const seasonStatus = pgEnum("season_status", ["planning", "open", "closed"]);
 export const productLine = pgEnum("product_line", ["tulpan", "botanica"]);
@@ -283,6 +283,8 @@ export const conversations = pgTable(
     // the bot writes again then, once, if the client stays quiet: «подумаю», «отвечу послезавтра», a catalog link (Алиям 14.12.2026)
     followUpAt: timestamp({ withTimezone: true }),
     followUpNote: text(),
+    // «Не актуально» on the board's «Новый» (Алиям 16.12.2026): the inquiry is off the board until the client writes again
+    leadClosedAt: timestamp({ withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { requireOwner } from "@/lib/auth";
 import { oneOf, str, type FormState } from "@/lib/form";
 import { runBroadcast, startBroadcast, stopBroadcast } from "@/services/broadcast";
-import { CLIENT_TYPES, createClient, importClients, type ClientType } from "@/services/clients";
+import { CLIENT_TYPES, createClient, deleteClient, importClients, type ClientType } from "@/services/clients";
 import { logged } from "@/services/journal";
 
 const IDS = /^[0-9a-f-]{36}$/i;
@@ -22,6 +22,15 @@ export const createClientAction = logged("Новый клиент", async (_: Fo
   });
   if (r.ok) redirect(`/clients/${r.id}`);
   return { error: r.error };
+});
+
+export const deleteClientAction = logged("Удалить клиента", async (_: FormState, fd: FormData): Promise<FormState> => {
+  await requireOwner();
+  const id = str(fd, "id", 40);
+  if (!IDS.test(id)) return { error: "Клиент не найден" };
+  const r = await deleteClient(id);
+  if (!r.ok) return { error: r.error };
+  redirect("/clients");
 });
 
 // A pasted list or a .csv / .txt file; both at once are joined

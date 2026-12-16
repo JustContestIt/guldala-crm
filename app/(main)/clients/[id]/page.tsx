@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { clientAction, draftAction, muteAction } from "@/app/(main)/actions";
+import { deleteClientAction } from "@/app/(main)/clients/actions";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { Composer } from "@/components/Composer";
 import { RunDetails } from "@/components/RunDetails";
 import { BackLink, Field, StatusBadge } from "@/components/ui";
+import { requireUser } from "@/lib/auth";
 import { almatyDay, dmhm, prettyPhone, tenge } from "@/lib/format";
 import { seasonOpenText } from "@/lib/templates";
 import { runLog } from "@/services/assistant";
@@ -19,7 +21,7 @@ const WHO = { client: "Клиент", operator: "Менеджер", system: "CRM
 const SENT = { draft: "черновик", queued: "отправляется", sent: "отправлено", delivered: "доставлено", read: "прочитано", error: "не отправлено" } as const;
 
 export default async function ClientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ msg?: string }> }) {
-  const [{ id }, { msg }] = await Promise.all([params, searchParams]);
+  const [{ id }, { msg }, user] = await Promise.all([params, searchParams, requireUser()]);
   const card = await clientCard(id);
   if (!card) notFound();
   const { client: c, orders } = card;
@@ -172,6 +174,16 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
           </div>
         </ActionForm>
       </section>
+
+      {/* a number that only sent a service code, a test chat (16.12.2026); a client with orders stays */}
+      {user.role === "owner" && !orders.length && (
+        <ActionForm action={deleteClientAction} className="flex justify-end">
+          <input type="hidden" name="id" value={c.id} />
+          <Submit className="btn-danger" confirm={`Удалить ${prettyPhone(c.phone)} вместе с перепиской? Вернуть будет нельзя.`}>
+            Удалить клиента
+          </Submit>
+        </ActionForm>
+      )}
     </div>
   );
 }

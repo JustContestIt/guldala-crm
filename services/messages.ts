@@ -1,5 +1,5 @@
 // WhatsApp dialog (spec §3.5, §12): Tatiana previews, edits and sends one message at a time; webhooks bring the rest
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { appState, clients, conversations, messages, orderEvents } from "@/db/schema";
 import { normalizePhone } from "@/lib/format";
@@ -215,6 +215,14 @@ export const mutedByMessage = (conv: SQL, mutedAt: SQL) =>
   sql`exists (select 1 from messages o where o.conversation_id = ${conv} and o.author = 'operator'
     and o.created_at between ${mutedAt} - interval '1 minute' and ${mutedAt} + interval '1 minute')`;
 
+// A login or verification code some service sends to the business number (16.12.2026: «Hello,*662313* is your verification
+// code», «Введите номер запроса *553379*»): a code in bold, or a code word with 4–8 digits. Such a message from a number the
+// CRM doesn't know is dropped, so it makes no client and no bot answer; a known client's message is always kept.
+// shortcut: a new client whose first words are «промокод 2024» is dropped too; widen the check if a real client is lost
+export const serviceCode = (text: string) =>
+  /\*\d{4,8}\*/.test(text) || (/(код|code|kod|otp|парол|password|verif|подтвержд|растау)/i.test(text) && /(?<![\d+])\d{4,8}(?!\d)/.test(text));
+const knownPhone = async (chatId: string) => (await db.select({ id: clients.id }).from(clients).where(eq(clients.phone, `+${chatId}`))).length > 0;
+
 // Statuses only move forward: a late «delivered» doesn't undo «read»
 const BEFORE = { sent: ["queued"], delivered: ["queued", "sent"], read: ["queued", "sent", "delivered"], error: ["queued", "sent", "delivered"] } as const;
 
@@ -235,6 +243,7 @@ export async function receiveWebhook(w: Webhook, listen: Listen | null = process
   const fresh: Inbound[] = [];
   for (const m of ours) {
     if (m.isEcho) await storeEcho(m);
+    else if (serviceCode(m.text) && !(await knownPhone(m.chatId))) console.log("[wazzup] a service code from an unknown number dropped");
     else {
       const r = await storeInbound(m, listen);
       if (r) fresh.push(r);
@@ -299,6 +308,36 @@ export async function wroteNoOrder(seasonId: string) {
     )
     .orderBy(desc(conversations.lastInboundAt));
 }
+
+// «Новый» on the board (Алиям 16.12.2026): everyone who wrote in WhatsApp and has no order since, whether the bot or the
+// manager talks to them; one card per chat. Off the board once an order of the season is live or changed after the client's
+// last message (it is in its own column then), or by «Не актуально» until the client writes again
+export async function leads(seasonId: string, q = "") {
+  const s = q.trim();
+  const digits = s.replace(/\D/g, "");
+  return db
+    .select({
+      ...who,
+      conversationId: conversations.id,
+      at: conversations.lastInboundAt,
+      mutedAt: conversations.assistantMutedAt,
+      last: sql<string | null>`(select m.text from messages m where m.conversation_id = ${conversations.id} and m.direction = 'in' order by m.created_at desc limit 1)`,
+    })
+    .from(conversations)
+    .innerJoin(clients, eq(clients.id, conversations.clientId))
+    .where(
+      and(
+        isNotNull(conversations.lastInboundAt),
+        or(isNull(conversations.leadClosedAt), gt(conversations.lastInboundAt, conversations.leadClosedAt)),
+        sql`not exists (select 1 from orders o where o.client_id = ${clients.id} and o.season_id = ${seasonId}
+          and (o.status in ('new', 'confirmed', 'prepaid', 'ready') or o.updated_at >= ${conversations.lastInboundAt}))`,
+        s ? or(ilike(clients.name, `%${s}%`), ilike(clients.company, `%${s}%`), digits.length >= 4 ? ilike(clients.phone, `%${digits}%`) : undefined) : undefined,
+      ),
+    )
+    .orderBy(desc(conversations.lastInboundAt));
+}
+
+export const closeLead = (conversationId: string) => db.update(conversations).set({ leadClosedAt: new Date() }).where(eq(conversations.id, conversationId));
 
 // «Ждут менеджера» (14.12.2026): chats the bot handed over that no one from our side has answered yet, oldest first
 export async function waitingManager() {

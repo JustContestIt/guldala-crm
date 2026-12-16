@@ -1,22 +1,31 @@
 import { describe, expect, it } from "vitest";
 import type { Status } from "./calc";
-import { groupBoard, paidLine, payReady, type WaitRow } from "./board";
+import { COL_LABEL, groupBoard, paidLine, payReady, type WaitRow } from "./board";
 
-describe("groupBoard", () => {
-  const rows = (["confirmed", "new", "expired", "confirmed", "issued", "cancelled", "prepaid"] as Status[]).map((status, i) => ({ status, i }));
+describe("groupBoard: the funnel of 16.12.2026", () => {
+  const rows = (
+    [
+      ["confirmed", 0],
+      ["new", 0],
+      ["expired", 0],
+      ["confirmed", 0],
+      ["issued", 100],
+      ["cancelled", 0],
+      ["prepaid", 40],
+      ["prepaid", 100], // nothing left to pay
+      ["ready", 100],
+    ] as [Status, number][]
+  ).map(([status, paid], i) => ({ status, total: 100, paid, i }));
 
-  it("puts every status in its own column and hides expired / cancelled", () => {
+  it("one column a step, «Полностью оплачен» between «Предоплачен» and «Готов к выдаче», closed ones hidden", () => {
     const cols = groupBoard(rows, false);
-    expect(cols.map((c) => c.status)).toEqual(["new", "confirmed", "prepaid", "ready", "issued"]);
-    expect(cols.map((c) => c.rows.map((r) => r.i))).toEqual([[1], [0, 3], [6], [], [4]]);
+    expect(cols.map((c) => COL_LABEL[c.col])).toEqual(["Заказ оформлен", "Бронь", "Предоплачен", "Полностью оплачен", "Готов к выдаче", "Выдан"]);
+    expect(cols.map((c) => c.rows.map((r) => r.i))).toEqual([[1], [0, 3], [6], [7], [8], [4]]);
   });
 
-  it("shows expired and cancelled on request", () => {
+  it("«Отменён» holds the cancelled and the lapsed holds, on request", () => {
     const cols = groupBoard(rows, true);
-    expect(cols.slice(5).map((c) => [c.status, c.rows.map((r) => r.i)])).toEqual([
-      ["expired", [2]],
-      ["cancelled", [5]],
-    ]);
+    expect(cols.at(-1)).toMatchObject({ col: "cancelled", rows: [{ i: 2 }, { i: 5 }] });
     expect(cols.flatMap((c) => c.rows)).toHaveLength(rows.length);
   });
 });

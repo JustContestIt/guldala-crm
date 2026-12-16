@@ -81,9 +81,9 @@ describe.skipIf(!enabled)("client base and broadcasts", async () => {
     expect((await cl.clientList({ q: "", seg: "season", seasonId: season.id })).map((r) => r.name)).toEqual(["A"]);
     expect((await cl.clientList({ q: "", seg: "none" })).map((r) => r.name)).toEqual(["B", "C"]);
     expect((await cl.clientList({ q: "", type: "reseller" })).map((r) => r.id)).toEqual([c.id]);
-    const csv = cl.clientsCsv(all);
-    expect(csv.startsWith("﻿Телефон;Имя;Магазин")).toBe(true);
-    expect(csv).toContain("+77010000001;A;;Цветочный магазин;2;30000;");
+    const sheet = (await import("@/tests/xlsx")).unzip(cl.clientsXlsx(all)).get("xl/worksheets/sheet1.xml")!;
+    expect(sheet).toContain(`<t xml:space="preserve">+7 701 000 00 01</t></is></c><c r="B2" t="inlineStr" s="2"><is><t xml:space="preserve">A</t></is></c><c r="C2" s="2"/>`);
+    expect(sheet).toMatch(/<t xml:space="preserve">Цветочный магазин<\/t><\/is><\/c><c r="E2" s="3"><v>2<\/v><\/c><c r="F2" s="4"><v>30000<\/v>/);
   });
 
   it("sends a broadcast one by one with each client's name, and stops what is still queued", async () => {

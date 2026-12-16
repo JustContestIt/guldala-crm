@@ -1,9 +1,9 @@
 import { requireOwner } from "@/lib/auth";
 import { almatyDay } from "@/lib/format";
 import { currentSeason } from "@/services/catalog";
-import { CLIENT_TYPES, clientList, clientsCsv, lapsedClients, SEGMENTS, SORTS, type ClientType, type Segment, type Sort } from "@/services/clients";
+import { CLIENT_TYPES, clientList, clientsXlsx, lapsedClients, SEGMENTS, SORTS, type ClientType, type Segment, type Sort } from "@/services/clients";
 
-// «Выгрузить»: the list with the screen's filters (?seg, ?type, ?q) and its order (?sort) as a CSV for Excel
+// «Выгрузить»: the list with the screen's filters (?seg, ?type, ?q) and its order (?sort) as an Excel sheet
 export async function GET(req: Request) {
   await requireOwner();
   const sp = new URL(req.url).searchParams;
@@ -23,10 +23,10 @@ export async function GET(req: Request) {
   );
   // «брали в прошлом сезоне, в этом нет» is its own query: keep the base rows of those clients
   const lapsed = seg === "lapsed" && season ? new Set((await lapsedClients(season)).rows.map((r) => r.id)) : null;
-  return new Response(clientsCsv(lapsed ? rows.filter((r) => lapsed.has(r.id)) : rows), {
+  return new Response(new Uint8Array(clientsXlsx(lapsed ? rows.filter((r) => lapsed.has(r.id)) : rows)), {
     headers: {
-      "content-type": "text/csv; charset=utf-8",
-      "content-disposition": `attachment; filename="guldala-clients-${almatyDay(new Date())}.csv"`,
+      "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "content-disposition": `attachment; filename="guldala-clients-${almatyDay(new Date())}.xlsx"`,
     },
   });
 }

@@ -7,7 +7,7 @@ import { dm, normalizePhone } from "@/lib/format";
 import { day, hm, int, oneOf, str, uuid, type FormState } from "@/lib/form";
 import { messaging } from "@/integrations/messaging";
 import { CLIENT_TYPES, updateClient, type ClientType } from "@/services/clients";
-import { deleteDraft, sendDraft, sendMessage, setAssistantMuted, unmuteAll } from "@/services/messages";
+import { closeLead, deleteDraft, sendDraft, sendMessage, setAssistantMuted, unmuteAll } from "@/services/messages";
 import { STATUS_LABEL } from "@/lib/status";
 import { sendConfirmation } from "@/services/confirmations";
 import * as o from "@/services/orders";
@@ -19,7 +19,7 @@ const reply = (r: { ok: boolean; error?: string }, ok: string): FormState => (r.
 const METHODS = ["kaspi_invoice", "cash"] as const;
 const noOrder: FormState = { error: "Заказ не найден" };
 // The texts say where the card went: they pop up over the board and «Выдача» after the card leaves (review 09.11.2026, К22)
-const CLOSED = "он в «Показать истёкшие и отменённые» на доске";
+const CLOSED = "он в «Показать отменённые» на доске";
 const movedIf = (before?: string, after?: keyof typeof STATUS_LABEL) => (after && after !== before ? `, заказ перемещён в «${STATUS_LABEL[after]}»` : "");
 
 // "id:packs,id:packs" from the lines editor
@@ -103,7 +103,7 @@ export const statusAction = logged("Статус заказа", async (_: FormSt
   const fn = { confirm: o.confirmOrder, resume: o.resumeOrder, ready: o.markReady }[op];
   return reply(
     await fn(id, actor),
-    { confirm: "Заказ подтверждён и перемещён в «Бронь»", resume: "Бронь возобновлена, заказ перемещён в «Бронь»", ready: "Заказ собран и перемещён в «На выдачу»" }[op],
+    { confirm: "Заказ подтверждён и перемещён в «Бронь»", resume: "Бронь возобновлена, заказ перемещён в «Бронь»", ready: "Заказ собран и перемещён в «Готов к выдаче»" }[op],
   );
 });
 
@@ -268,4 +268,13 @@ export const unmuteAllAction = logged("Бот во всех чатах: вклю
   await requireUser();
   const n = await unmuteAll();
   return (refresh(), { ok: n ? `Бот снова отвечает в чатах: ${n}` : "Бот уже отвечает во всех чатах" });
+});
+
+// «Не актуально» on a card of «Новый» (Алиям 16.12.2026): the inquiry leaves the board, the client's next message brings it back
+export const closeLeadAction = logged("Обращение: не актуально", async (_: FormState, fd: FormData): Promise<FormState> => {
+  await requireUser();
+  const id = uuid(fd, "conversationId");
+  if (!id) return { error: "Переписка не найдена" };
+  await closeLead(id);
+  return (refresh(), { ok: "Убрано из «Новый». Напишет снова — вернётся" });
 });

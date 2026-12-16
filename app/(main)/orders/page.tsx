@@ -1,15 +1,16 @@
 import { desc } from "drizzle-orm";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { invoiceAction, issueAction, paymentAction, statusAction } from "@/app/(main)/actions";
+import { closeLeadAction, invoiceAction, issueAction, paymentAction, statusAction } from "@/app/(main)/actions";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { DragBoard } from "@/components/DragBoard";
 import { db } from "@/db";
 import { seasons } from "@/db/schema";
-import { balanceOf, BOARD, dueOf, groupBoard, left, paidLine, payReady, waiting } from "@/lib/board";
-import { prettyPhone, tenge } from "@/lib/format";
-import { DROP_LABEL, invoicePaidQ, STATUS_HINT, STATUS_LABEL } from "@/lib/status";
+import { balanceOf, BOARD, COL_HINT, COL_LABEL, dueOf, groupBoard, left, paidLine, payReady, waiting } from "@/lib/board";
+import { dmhm, prettyPhone, tenge } from "@/lib/format";
+import { DROP_LABEL, invoicePaidQ } from "@/lib/status";
 import { currentSeason } from "@/services/catalog";
+import { leads } from "@/services/messages";
 import { orderList, pendingInvoices, type OrderListRow } from "@/services/orders";
 
 export const metadata: Metadata = { title: "Заказы (сайт + ручные)" };
@@ -86,7 +87,8 @@ function NextStep({ r, invoice, ready }: { r: OrderListRow; invoice?: { id: stri
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const all = await db.select().from(seasons).orderBy(desc(seasons.peakDate));
-  const season = all.find((s) => s.id === sp.season) ?? (await currentSeason());
+  const cur = await currentSeason();
+  const season = all.find((s) => s.id === sp.season) ?? cur;
   if (!season)
     return (
       <p className="card">
@@ -98,10 +100,15 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const bouquets = sp.kind === "bouquets"; // only the corporate bouquets (Nikita 15.12.2026)
   const href = (p: Record<string, string>) => `/orders?${new URLSearchParams({ season: season.id, q, closed: closed ? "1" : "", kind: bouquets ? "bouquets" : "", ...p })}`;
   const ready = season.settings.ready_status_enabled;
-  const [listed, invoices] = await Promise.all([orderList({ seasonId: season.id, statuses: closed ? [] : BOARD, q }), pendingInvoices(season.id)]);
+  const [listed, invoices, inquiries] = await Promise.all([
+    orderList({ seasonId: season.id, statuses: closed ? [] : BOARD, q }),
+    pendingInvoices(season.id),
+    // «Новый»: inquiries are of today's season, no bouquets among them
+    season.id === cur?.id && !bouquets ? leads(season.id, q) : null,
+  ]);
   const rows = bouquets ? listed.filter((r) => r.bouquets !== null) : listed;
   const invoiceOf = new Map(invoices.map((i) => [i.orderId, i]));
-  const cols = groupBoard(rows, closed).filter((c) => c.status !== "ready" || ready || c.rows.length);
+  const cols = groupBoard(rows, closed).filter((c) => c.col !== "ready" || ready || c.rows.length);
 
   return (
     <div className="space-y-3">
@@ -137,7 +144,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       {/* on top: under a long board it would never be found (review 09.11.2026, К24) */}
       <div className="flex flex-wrap gap-2">
         <Link href={href({ closed: closed ? "" : "1" })} className="inline-flex rounded-full border border-line bg-white px-3 py-1.5 text-sm">
-          {closed ? "Скрыть истёкшие и отменённые" : "Показать истёкшие и отменённые"}
+          {closed ? "Скрыть отменённые" : "Показать отменённые"}
         </Link>
         <Link
           href={href({ kind: bouquets ? "" : "bouquets" })}
@@ -148,29 +155,64 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       </div>
 
       <p className="text-xs text-muted">
-        Заказ идёт слева направо: кнопка на карточке делает следующий шаг. Карточку можно и перетащить в другую колонку — на телефоне подержите палец.
+        Клиент идёт слева направо: от первого сообщения до выдачи. Кнопка на карточке делает следующий шаг. Карточку заказа можно и перетащить в другую колонку — на телефоне подержите палец.
       </p>
 
       {/* Spec §5.4: columns side by side from lg; on the phone one row per status with a swipeable strip of cards.
           Cards drag to another status (hold on the phone); lit rows are where this card can go and say what the drop does */}
       <DragBoard ready={ready}>
       <div data-wide className="space-y-3 lg:flex lg:items-start lg:gap-3 lg:space-y-0 lg:overflow-x-auto lg:pb-2 no-scrollbar">
+        {inquiries && (
+          // clients, not orders: no drag; a card leaves when an order is placed or by «Не актуально» (Алиям 16.12.2026)
+          <section aria-label="Новый" className="-mx-1 flex flex-col gap-1.5 rounded-2xl p-1 lg:mx-0 lg:min-w-60 lg:flex-1 lg:bg-line/40 lg:p-2">
+            <header className="px-1">
+              <h2 className="text-sm leading-tight">
+                Новый <span className="text-xs font-normal text-muted tabular-nums">· {inquiries.length}</span>
+              </h2>
+              <p className="mt-0.5 text-xs text-muted">Написали в WhatsApp, заказа ещё нет: ведёт бот или менеджер. Оформят заказ — карточка уйдёт в «Заказ оформлен».</p>
+            </header>
+            <ul className="no-scrollbar flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
+              {inquiries.map((l) => (
+                <li key={l.conversationId} className="w-56 shrink-0 snap-start lg:w-auto">
+                  <div className="card flex h-full flex-col gap-2 p-3 text-sm">
+                    <Link href={`/clients/${l.id}#chat`} className="block flex-1">
+                      <p className="text-muted tabular-nums">{dmhm(l.at!)}</p>
+                      <p className="truncate font-semibold">{who(l)}</p>
+                      {l.last && <p className="line-clamp-2 text-muted">{l.last}</p>}
+                      {l.mutedAt && <p className="w-fit rounded-md bg-warn-bg px-1.5 text-xs font-semibold text-warn">Бот молчит</p>}
+                    </Link>
+                    <Link href={`/quote?phone=${encodeURIComponent(l.phone)}`} className={`btn btn-primary ${small}`}>
+                      Оформить заказ
+                    </Link>
+                    <ActionForm toast action={closeLeadAction} className="">
+                      <input type="hidden" name="conversationId" value={l.conversationId} />
+                      <Submit className={`btn ${small}`} confirm={`${who(l)}: убрать из «Новый»? Напишет снова — вернётся.`}>
+                        Не актуально
+                      </Submit>
+                    </ActionForm>
+                  </div>
+                </li>
+              ))}
+              {!inquiries.length && <li className="py-1 text-sm text-muted">—</li>}
+            </ul>
+          </section>
+        )}
         {cols.map((c) => (
           <section
-            key={c.status}
-            aria-label={STATUS_LABEL[c.status]}
-            data-col={c.status}
+            key={c.col}
+            aria-label={COL_LABEL[c.col]}
+            data-col={c.col}
             className="group -mx-1 flex flex-col gap-1.5 rounded-2xl p-1 transition-colors data-[drop]:bg-mint/60 data-[drop]:outline-2 data-[drop]:outline-dashed data-[drop]:outline-accent/50 data-[over]:bg-mint data-[over]:outline-accent lg:mx-0 lg:min-w-60 lg:flex-1 lg:bg-line/40 lg:p-2"
           >
             <header className="px-1">
               <h2 className="text-sm leading-tight">
-                {STATUS_LABEL[c.status]}{" "}
+                {COL_LABEL[c.col]}{" "}
                 <span className="text-xs font-normal text-muted tabular-nums">
                   · {c.rows.length} · {c.rows.reduce((a, r) => a + r.packs, 0)} пач.
                 </span>
               </h2>
-              <p className="mt-0.5 text-xs text-muted group-data-[drop]:hidden">{STATUS_HINT[c.status]}</p>
-              {DROP_LABEL[c.status] && <p className="mt-0.5 hidden text-xs font-semibold text-accent-dark group-data-[drop]:block">↓ {DROP_LABEL[c.status]}</p>}
+              <p className="mt-0.5 text-xs text-muted group-data-[drop]:hidden">{COL_HINT[c.col]}</p>
+              {c.col !== "paid" && DROP_LABEL[c.col] && <p className="mt-0.5 hidden text-xs font-semibold text-accent-dark group-data-[drop]:block">↓ {DROP_LABEL[c.col]}</p>}
             </header>
             <ul className="no-scrollbar flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
               {c.rows.map((r) => (

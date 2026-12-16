@@ -9,8 +9,9 @@ const enabled = !!process.env.TEST_DATABASE_URL;
 describe.skipIf(!enabled)("clients service", async () => {
   const { db } = await import("@/db");
   const s = await import("@/db/schema");
-  const { clientList, clientsCsv, lapsedClients } = await import("./clients");
-  const { sendMessage } = await import("./messages");
+  const { clientList, clientsXlsx, deleteClient, lapsedClients } = await import("./clients");
+  const { unzip } = await import("@/tests/xlsx");
+  const { sendMessage, whatsappConversation } = await import("./messages");
 
   it("lists last season's clients without a live order this season", async () => {
     await db.execute(
@@ -67,8 +68,21 @@ describe.skipIf(!enabled)("clients service", async () => {
     expect(await names("spent")).toBe("BACED"); // B 48 000, A 36 000, C and E 24 000 by name, D only a cancelled one
     expect(await names("orders")).toBe("BACED"); // B and A two each (B spent more), C and E one
     expect(await names("last")).toBe("ECBAD"); // by the newest live order, D has none
-    const csv = clientsCsv(await clientList({ q: "", sort: "orders" }));
-    expect(csv.split("\n").slice(1, 3).map((l) => l.split(/[;,]/)[1])).toEqual(["B", "A"]);
+    const sheet = unzip(clientsXlsx(await clientList({ q: "", sort: "orders" }))).get("xl/worksheets/sheet1.xml")!;
+    expect([...sheet.matchAll(/r="B\d+" t="inlineStr" s="2"><is><t xml:space="preserve">(\w)</g)].map((m) => m[1])).toEqual(["B", "A", "C", "E", "D"]);
+    expect(sheet).toContain(">+7 701 000 00 01<"); // the phone as people write it
+  });
+
+  it("deletes a client without orders together with the chat; one with orders stays (16.12.2026)", async () => {
+    const { clientId, conversationId } = await whatsappConversation("+18482279987");
+    const [m] = await db.insert(s.messages).values({ conversationId, direction: "in", author: "client", text: "*662313* is your verification code", status: "delivered" }).returning();
+    await db.insert(s.assistantRuns).values({ conversationId, messageId: m.id, mode: "auto", model: "x", effort: "low", rules: "h", outcome: "sent", ms: 1 });
+    expect(await deleteClient(clientId)).toEqual({ ok: true, phone: "+18482279987" });
+    expect(await db.select().from(s.conversations).where(sql`id = ${conversationId}`)).toEqual([]);
+    expect(await db.select().from(s.messages).where(sql`id = ${m.id}`)).toEqual([]);
+    const [withOrders] = await db.select().from(s.clients).where(sql`name = 'B'`);
+    expect(await deleteClient(withOrders.id)).toMatchObject({ ok: false, error: expect.stringContaining("есть заказы") });
+    expect(await deleteClient(clientId)).toMatchObject({ ok: false });
   });
 });
 

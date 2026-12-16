@@ -57,7 +57,9 @@ const rest = (o: OrderView) => (o.balanceDue ? `до ${dmy(o.balanceDue)}, не 
 const toPay = (balance: number) => (balance > 0 ? `К доплате ${tenge(balance)}` : "Заказ оплачен полностью");
 const byCard = (o: OrderView) => (o.payUrl ? ` Или картой онлайн: ${o.payUrl}` : "");
 // The invoice is issued by the manager once the client says they are ready (10.12.2026): the client answers here, the bot marks the order
-const ASK = "Готовы внести предоплату? Напишите сюда, и менеджер выставит счёт Kaspi";
+const Q = "Готовы внести предоплату?";
+const HOW = "Напишите сюда, и менеджер выставит счёт Kaspi";
+const ASK = `${Q} ${HOW}`;
 
 export function orderText(key: OrderTemplate, o: OrderView): string {
   const pickup = o.pickupDate ? `${dmy(o.pickupDate)}${o.pickupTime ? ` ${hhmm(o.pickupTime)}` : ""}` : null;
@@ -73,14 +75,15 @@ export function orderText(key: OrderTemplate, o: OrderView): string {
           : o.prepaymentDue === 0
             ? [`Предоплата ${o.pct} %: *${tenge(o.paid)}*, получена.`, paid ?? `Остаток: *${tenge(o.balance)}*, ${rest(o)}`]
             : [`Предоплата ${o.pct} %: *${tenge(o.prepayment)}*`, `Остаток: *${tenge(o.total - o.prepayment)}*, ${rest(o)}`];
+      // the question ends the message in bold: inside the hold paragraph it got lost (Алиям 16.12.2026)
       const next =
         o.prepaymentDue === 0
           ? null
           : o.invoice > 0
             ? `Счёт Kaspi на *${tenge(o.invoice)}* (предоплата ${o.pct} %) выставлен на номер ${o.phone}, ждём оплату. Бронь до *${hold}*.`
             : o.holdUntil
-              ? `Бронь до *${hold}*. Чтобы её закрепить, внесите предоплату ${o.pct} % — *${tenge(o.prepaymentDue)}*: наличными или по счёту Kaspi на номер ${o.phone}.${byCard(o)} Без предоплаты бронь снимется сама.\n${ASK}.`
-              : `Проверим наличие и подтвердим бронь. ${ASK} на номер ${o.phone}.`;
+              ? `Бронь до *${hold}*. Чтобы её закрепить, внесите предоплату ${o.pct} % — *${tenge(o.prepaymentDue)}*: наличными или по счёту Kaspi на номер ${o.phone}.${byCard(o)} Без предоплаты бронь снимется сама.\n\n*${Q}* ${HOW}.`
+              : `Проверим наличие и подтвердим бронь.\n\n*${Q}* ${HOW} на номер ${o.phone}.`;
       return [
         booked ? `*Подтверждение заказа ${o.number}*\nGuldala Tulpan, цены на ${dmy(o.priceDay)}` : `*Заказ ${o.number} принят*`,
         [

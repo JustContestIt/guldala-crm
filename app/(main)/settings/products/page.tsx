@@ -27,7 +27,7 @@ const FILTER: Record<string, { label: string; st: Status[] }> = {
   "": { label: "Все", st: ["confirmed", "prepaid", "ready"] },
   confirmed: { label: "Бронь", st: ["confirmed"] },
   prepaid: { label: "Оплачено", st: ["prepaid"] },
-  ready: { label: "На выдачу", st: ["ready"] },
+  ready: { label: "Готов к выдаче", st: ["ready"] },
 };
 const chip = (on: boolean) => `shrink-0 rounded-full border px-3 py-1.5 text-sm ${on ? "border-accent bg-accent text-white" : "border-line bg-white"}`;
 

@@ -36,6 +36,51 @@ describe.skipIf(!enabled)("Wazzup webhooks", async () => {
     expect(conv.lastInboundAt).not.toBeNull();
   });
 
+  it("drops service codes from unknown numbers: no client, no bot; a known client's code is kept (16.12.2026)", async () => {
+    const otp = (id: string, chatId: string, text: string) => ({ ...wa(id, text), chatId });
+    expect(await receive({ messages: [otp("c1", "18482279987", "Hello,*662313* is your verification code.\n\nSecurity reminder: do not share")] })).toEqual([]);
+    expect(await receive({ messages: [otp("c2", "15554925747", "Введите номер запроса *553379*, чтобы открыть его подробности и продолжить.")] })).toEqual([]);
+    expect(await receive({ messages: [otp("c3", "15550000000", "Ваш код подтверждения: 4821")] })).toEqual([]);
+    expect(await db.select().from(s.clients)).toEqual([]);
+    expect(await receive({ messages: [wa("c4", "Здравствуйте, нужно 30 пачек к 8 марта, код 1234 не подходит")] })).toEqual([]); // unknown yet: dropped
+    await receive({ messages: [wa("c5", "Здравствуйте")] });
+    expect(await receive({ messages: [wa("c6", "Код от Kaspi 1234 пришёл")] })).toHaveLength(1); // a client now
+    expect(msg.serviceCode("Сколько стоит 1000 штук?")).toBe(false);
+    expect(msg.serviceCode("Мой номер 87011234567, код города 727")).toBe(false);
+  });
+
+  it("«Новый» on the board: a chat without an order since, gone with an order or «Не актуально», back on a new message (16.12.2026)", async () => {
+    const { DEFAULT_SETTINGS } = await import("@/lib/settings");
+    const [season] = await db
+      .insert(s.seasons)
+      .values({ name: "Лиды", ordersOpenFrom: "2026-10-20", peakDate: "2027-03-08", pickupFrom: "2027-03-01", pickupTo: "2027-03-08", status: "open", settings: DEFAULT_SETTINGS })
+      .returning();
+    const names = async () => (await msg.leads(season.id)).map((l) => l.phone);
+    await receive({ messages: [wa("l1", "Здравствуйте, сколько стоят красные?")] });
+    await receive({ messages: [wa("l2", "И белые?")] });
+    const [lead] = await msg.leads(season.id);
+    expect(lead).toMatchObject({ phone: `+${PHONE}`, last: "И белые?" }); // one card however many messages
+    expect(await msg.leads(season.id, "8884")).toHaveLength(1);
+    expect(await msg.leads(season.id, "Айгуль")).toHaveLength(0);
+
+    const [o] = await db
+      .insert(s.orders)
+      .values({ number: "L-1", seasonId: season.id, clientId: lead.id, status: "new", createdBy: "client", prepaymentPct: 40, subtotal: 6000, total: 6000 })
+      .returning();
+    expect(await names()).toEqual([]); // «Заказ оформлен» now
+    const ago = (s: number) => new Date(Date.now() - s * 1000);
+    await db.update(s.orders).set({ status: "cancelled", updatedAt: ago(20) }).where(eq(s.orders.id, o.id));
+    await db.update(s.conversations).set({ lastInboundAt: ago(30) });
+    expect(await names()).toEqual([]); // cancelled after the last message: it is in «Отменён»
+    await db.update(s.conversations).set({ lastInboundAt: ago(10) });
+    expect(await names()).toEqual([`+${PHONE}`]); // wrote again after the cancel
+
+    await msg.closeLead(lead.conversationId);
+    expect(await names()).toEqual([]);
+    await db.update(s.conversations).set({ lastInboundAt: new Date(Date.now() + 1000) });
+    expect(await names()).toEqual([`+${PHONE}`]);
+  });
+
   it("writes what a voice message says into its text; a failure keeps the placeholder (12.12.2026)", async () => {
     const heard: string[] = [];
     const voice = (id: string) => handleWebhook({ messages: [wa(id, "", { type: "audio", contentUri: `https://store.wazzup24.com/${id}.oga` })] });

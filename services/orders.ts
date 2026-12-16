@@ -472,7 +472,7 @@ export const cancelOrder = (orderId: string, reason: string, actor: Actor) =>
 
 export const markReady = (orderId: string, actor: Actor) =>
   mutate(orderId, async (tx, o, season) => {
-    if (!season.settings.ready_status_enabled) fail("Колонка «На выдачу» выключена в настройках сезона");
+    if (!season.settings.ready_status_enabled) fail("Колонка «Готов к выдаче» выключена в настройках сезона");
     await setStatus(tx, o, "ready", actor);
   });
 

@@ -1,6 +1,7 @@
 // Orders board of spec §5.4: the «что ждём» line of a card; the money in and left is its own line (paidLine, 10.12.2026)
 import { prepaymentAmount, type Status } from "./calc";
 import { dm, dmhm, hhmm, tenge } from "./format";
+import { STATUS_HINT, STATUS_LABEL } from "./status";
 
 export type WaitRow = { status: Status; total: number; paid: number; prepaymentPct: number; holdUntil: Date | null; pickupDate: string | null; pickupTime: string | null };
 
@@ -24,7 +25,7 @@ export function waiting(r: WaitRow) {
     case "issued":
       return "выдан";
     case "expired":
-      return "возобновить или забыть";
+      return "бронь истекла: возобновить или забыть";
     case "cancelled":
       return "";
   }
@@ -44,6 +45,23 @@ export function left(until: Date) {
 
 export const BOARD: Status[] = ["new", "confirmed", "prepaid", "ready", "issued"];
 
-// One column per status, rows keep the order they came in (next deadline first); expired and cancelled only on request
-export const groupBoard = <R extends { status: Status }>(rows: R[], showClosed: boolean) =>
-  [...BOARD, ...(showClosed ? (["expired", "cancelled"] as const) : [])].map((status) => ({ status, rows: rows.filter((r) => r.status === status) }));
+// The funnel of Алиям 16.12.2026: «Новый» (wrote, no order: clients, not orders, put by the page in front) → «Заказ оформлен» →
+// «Бронь» → «Предоплачен» → «Полностью оплачен» → «Готов к выдаче» → «Выдан» → «Отменён». «Полностью оплачен» is no status of
+// its own: a prepaid order with nothing left to pay. «Отменён» also holds the lapsed holds (status expired, still resumable)
+export type Col = Status | "paid";
+export const COL_LABEL: Record<Col, string> = { ...STATUS_LABEL, paid: "Полностью оплачен" };
+export const COL_HINT: Record<Col, string> = {
+  ...STATUS_HINT,
+  prepaid: "Предоплата получена или заказ без предоплаты. Ждём остаток: до срока второй оплаты из настроек сезона, иначе при выдаче.",
+  paid: "Оплачен на 100 %. Соберите заказ к дню выдачи.",
+  cancelled: "Клиент отказался или не внёс предоплату в срок, товар вернулся в продажу. Истёкшую бронь можно возобновить по сегодняшней цене.",
+};
+export const colOf = (r: Pick<WaitRow, "status" | "total" | "paid">): Col =>
+  r.status === "expired" ? "cancelled" : r.status === "prepaid" && r.paid >= r.total ? "paid" : r.status;
+
+// One column per step, rows keep the order they came in (next deadline first); «Отменён» only on request
+export const groupBoard = <R extends Pick<WaitRow, "status" | "total" | "paid">>(rows: R[], showClosed: boolean) =>
+  (["new", "confirmed", "prepaid", "paid", "ready", "issued", ...(showClosed ? (["cancelled"] as const) : [])] as Col[]).map((col) => ({
+    col,
+    rows: rows.filter((r) => colOf(r) === col),
+  }));

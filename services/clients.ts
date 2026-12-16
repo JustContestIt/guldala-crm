@@ -1,9 +1,9 @@
 // Clients of spec §5.6: the base with filters, the card, adding and importing, «брали в прошлом сезоне, в этом не заказывали»
 import { and, asc, desc, eq, ilike, inArray, lt, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { clients, orderItems, orders, products, seasons } from "@/db/schema";
-import { toCsv } from "@/lib/csv";
-import { normalizeEmail, normalizePhone } from "@/lib/format";
+import { assistantRuns, clients, conversations, messages, orderItems, orders, products, seasons } from "@/db/schema";
+import { almatyDay, normalizeEmail, normalizePhone, prettyPhone } from "@/lib/format";
+import { toXlsx } from "@/lib/xlsx";
 import type { Season } from "./catalog";
 import { packsSql } from "./orders";
 
@@ -11,6 +11,8 @@ export const CLIENT_TYPES = {
   flower_shop: "Цветочный магазин",
   reseller: "Перекупщик",
   landscaper: "Ландшафтный дизайнер",
+  corporate: "Корпоративный клиент", // the two added by Алиям 16.12.2026
+  greenhouse: "Тепличное хозяйство",
   private: "Частное лицо",
   other: "Другое",
 } as const;
@@ -87,6 +89,21 @@ export async function createClient(c: ClientInput) {
   return { ok: false as const, error: "Клиент с этим телефоном уже есть", id: known.id };
 }
 
+// «Удалить клиента» (16.12.2026: numbers that sent service codes): only one without orders, the orders keep their client;
+// the chat and the bot's runs go with them
+export async function deleteClient(id: string) {
+  return db.transaction(async (tx) => {
+    const [order] = await tx.select({ id: orders.id }).from(orders).where(eq(orders.clientId, id)).limit(1);
+    if (order) return { ok: false as const, error: "У клиента есть заказы: такого клиента не удалить" };
+    const chats = tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.clientId, id));
+    await tx.delete(assistantRuns).where(inArray(assistantRuns.conversationId, chats));
+    await tx.delete(messages).where(inArray(messages.conversationId, chats));
+    await tx.delete(conversations).where(eq(conversations.clientId, id));
+    const [gone] = await tx.delete(clients).where(eq(clients.id, id)).returning({ phone: clients.phone });
+    return gone ? { ok: true as const, phone: gone.phone } : { ok: false as const, error: "Клиент не найден" };
+  });
+}
+
 // A pasted table (Excel, Google Sheets, a phone's notes) or a CSV: one client per line, the phone in any column,
 // then name and shop in the order they come. Known phones only get an empty name / shop filled; Tatiana's data stays.
 const PHONE_IN_TEXT = /(?<!\d)(?:\+?7|8)[\s()-]*\d(?:[\s()-]*\d){9}(?!\d)/;
@@ -140,12 +157,24 @@ export async function importClients(text: string) {
   return { ok: true as const, added, updated, same: rows.length - added - updated, skipped };
 }
 
-// «Выгрузить»: the same list as on screen, for Excel
-export function clientsCsv(rows: Awaited<ReturnType<typeof clientList>>) {
-  const day = (d: Date | string | null) => (d ? new Date(d).toISOString().slice(0, 10) : "");
-  return toCsv(
-    ["Телефон", "Имя", "Магазин", "Тип", "Заказов", "Сумма, ₸", "Последний заказ", "Откуда", "Добавлен", "Заметки"],
-    rows.map((r) => [r.phone, r.name, r.company ?? "", CLIENT_TYPES[r.clientType], r.orders, r.spent, day(r.lastOrderAt), CLIENT_SOURCES[r.source], day(r.createdAt), r.notes]),
+// «Выгрузить»: the same list as on screen, an Excel sheet to read and filter (Nikita 16.12.2026: the CSV opened plain)
+export function clientsXlsx(rows: Awaited<ReturnType<typeof clientList>>) {
+  const day = (d: Date | string | null) => (d ? almatyDay(new Date(d)) : null);
+  return toXlsx(
+    "Клиенты",
+    [
+      { head: "Телефон", width: 18 },
+      { head: "Имя", width: 20 },
+      { head: "Магазин / компания", width: 26 },
+      { head: "Тип", width: 22 },
+      { head: "Заказов", width: 10, kind: "int" },
+      { head: "Сумма заказов", width: 15, kind: "money" },
+      { head: "Последний заказ", width: 16, kind: "date" },
+      { head: "Откуда", width: 20 },
+      { head: "В базе с", width: 12, kind: "date" },
+      { head: "Заметки", width: 50, kind: "wrap" },
+    ],
+    rows.map((r) => [prettyPhone(r.phone), r.name, r.company, CLIENT_TYPES[r.clientType], r.orders, r.spent, day(r.lastOrderAt), CLIENT_SOURCES[r.source], day(r.createdAt), r.notes]),
   );
 }
 

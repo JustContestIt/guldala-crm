@@ -92,6 +92,13 @@
       "when": 1797329172884,
       "tag": "0012_variety_numbers_bouquets",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797431529355,
+      "tag": "0013_client_types_leads",
+      "breakpoints": true
     }
   ]
 }

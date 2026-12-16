@@ -118,7 +118,7 @@ export default async function SeasonPage({ params }: { params: Promise<{ id: str
           </Field>
           <label className="col-span-2 flex items-center gap-2 text-sm">
             <input type="checkbox" name="ready_status_enabled" defaultChecked={s.ready_status_enabled} className="size-5" />
-            Колонка «На выдачу»: заказ собран, ждёт клиента
+            Колонка «Готов к выдаче»: заказ собран, ждёт клиента
           </label>
           <label className="col-span-2 flex items-center gap-2 text-sm">
             <input type="checkbox" name="issue_on_full_payment_allowed" defaultChecked={s.issue_on_full_payment_allowed} className="size-5" />
