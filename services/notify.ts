@@ -11,6 +11,11 @@ import { saveState } from "./settings";
 
 const deps = { send: tgSend, find: lastChat };
 
+async function keep(chat: string) {
+  await saveState("keys", { TELEGRAM_CHAT_ID: chat });
+  process.env.TELEGRAM_CHAT_ID = chat;
+}
+
 export async function notifyManager(action: string, text: string, d = deps) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   let chat = process.env.TELEGRAM_CHAT_ID;
@@ -20,10 +25,15 @@ export async function notifyManager(action: string, text: string, d = deps) {
       // the first alert after someone wrote /start to the bot finds its chat and keeps it
       chat = (await d.find(token)) ?? undefined;
       if (!chat) throw new Error("Чат не найден: напишите боту /start в Telegram");
-      await saveState("keys", { TELEGRAM_CHAT_ID: chat });
-      process.env.TELEGRAM_CHAT_ID = chat;
+      await keep(chat);
     }
-    await d.send(token, chat, text);
+    await d.send(token, chat, text).catch(async (e) => {
+      // a group made a supergroup (Telegram does it on its own) gets a new id: the alert goes there and keeps it
+      const to = (e as { migrateTo?: number }).migrateTo;
+      if (!to) throw e;
+      await keep(String(to));
+      await d.send(token, String(to), text);
+    });
     await record({ source: "telegram", action, ok: true, result: text });
     return true;
   } catch (e) {

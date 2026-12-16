@@ -7,8 +7,9 @@ async function api(token: string, method: string, body: Record<string, unknown> 
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(5_000), // a site order waits for it
   });
-  const j = (await r.json().catch(() => ({}))) as { ok?: boolean; result?: unknown; description?: string };
-  if (!j.ok) throw new Error(j.description ?? `Telegram ответил ${r.status}`);
+  const j = (await r.json().catch(() => ({}))) as { ok?: boolean; result?: unknown; description?: string; parameters?: { migrate_to_chat_id?: number } };
+  // migrateTo: the group was made a supergroup and has a new id
+  if (!j.ok) throw Object.assign(new Error(j.description ?? `Telegram ответил ${r.status}`), { migrateTo: j.parameters?.migrate_to_chat_id });
   return j.result;
 }
 
@@ -17,8 +18,9 @@ export const botName = async (token: string) => ((await api(token, "getMe")) as 
 
 // The chat that last wrote to the bot (/start in a private chat or a group); null until someone writes
 export async function lastChat(token: string) {
-  const updates = (await api(token, "getUpdates")) as { message?: { chat: { id: number } }; my_chat_member?: { chat: { id: number } } }[];
-  const chats = updates.map((u) => (u.message ?? u.my_chat_member)?.chat.id).filter((id) => id != null);
+  const updates = (await api(token, "getUpdates")) as { message?: { chat: { id: number }; migrate_to_chat_id?: number }; my_chat_member?: { chat: { id: number } } }[];
+  // the old group's last word after it became a supergroup is «moved to <new id>»
+  const chats = updates.map((u) => u.message?.migrate_to_chat_id ?? (u.message ?? u.my_chat_member)?.chat.id).filter((id) => id != null);
   return chats.length ? String(chats.at(-1)) : null;
 }
 

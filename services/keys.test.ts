@@ -70,6 +70,16 @@ describe.skipIf(!enabled)("keys", async () => {
     await keys.loadKeys(); // kept for the next start
     expect(process.env.TELEGRAM_CHAT_ID).toBe("-100777");
 
+    // the group became a supergroup: Telegram names the new id once, the alert goes there and it is kept
+    const moved = vi.fn(async (_t: string, chat: string) => {
+      if (chat === "-100777") throw Object.assign(new Error("Bad Request: group chat was upgraded to a supergroup chat"), { migrateTo: -1009999 });
+    });
+    expect(await notifyManager("Новый заказ", "текст", { send: moved, find: async () => null })).toBe(true);
+    expect(moved).toHaveBeenLastCalledWith("123:good", "-1009999", "текст");
+    vi.stubEnv("TELEGRAM_CHAT_ID", "");
+    await keys.loadKeys();
+    expect(process.env.TELEGRAM_CHAT_ID).toBe("-1009999");
+
     const again = await keys.saveKeys({ wazzup: "", openai: "", telegram: "456:next" }, deps([], null, telegram("42")));
     expect(again).toMatchObject({ ok: true, message: expect.stringContaining("@guldala_crm_bot сохранён, в чат ушло пробное сообщение") });
     expect(tgSent).toEqual([expect.stringMatching(/^42: CRM Guldala подключена/)]);
