@@ -125,8 +125,8 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
               .map((m) => (
                 <li key={m.id} className={`rounded-xl px-3 py-2 text-sm ${m.direction === "in" ? "mr-8 bg-surface" : "ml-8 bg-mint"}`}>
                   <p className="text-xs text-muted">
-                    {WHO[m.author]}
-                    {m.isEcho && " с телефона"} · {dmhm(m.createdAt)}
+                    {m.isEcho && m.author === "system" ? "Автоответ WhatsApp" : WHO[m.author]}
+                    {m.isEcho && m.author !== "system" && " с телефона"} · {dmhm(m.createdAt)}
                     {m.direction === "out" && !m.isEcho && ` · ${SENT[m.status]}`}
                   </p>
                   <p className="whitespace-pre-wrap">{m.text}</p>

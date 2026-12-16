@@ -1,5 +1,5 @@
 // WhatsApp dialog (spec §3.5, §12): Tatiana previews, edits and sends one message at a time; webhooks bring the rest
-import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { appState, clients, conversations, messages, orderEvents } from "@/db/schema";
 import { normalizePhone } from "@/lib/format";
@@ -147,6 +147,18 @@ async function storeInbound(m: InMessage, listen: Listen | null): Promise<Inboun
   if (!row) return null; // a repeated webhook: stored and answered the first time
   // the client wrote: a follow-up the bot planned is moot (its answer may plan a new one)
   await db.update(conversations).set({ lastMessageAt: row.createdAt, lastInboundAt: row.createdAt, followUpAt: null }).where(eq(conversations.id, conversationId));
+  // the manager wrote and then left the chat for a day: the bot answers again (Nikita 16.12.2026); «Выключить» by hand stays
+  await db
+    .update(conversations)
+    .set({ assistantMutedAt: null })
+    .where(
+      and(
+        eq(conversations.id, conversationId),
+        isNotNull(conversations.assistantMutedAt),
+        mutedByMessage(sql`${conversationId}::uuid`, sql`${conversations.assistantMutedAt}`),
+        sql`not exists (select 1 from messages o where o.conversation_id = ${conversationId} and o.author = 'operator' and o.created_at > now() - interval '24 hours')`,
+      ),
+    );
   await hear(row.id, m, listen); // before the bot reads the chat
   return { id: row.id, conversationId, clientId, chatId: m.chatId, type: m.type };
 }
@@ -164,18 +176,37 @@ async function storeEcho(m: InMessage) {
       order by created_at limit 1 for update skip locked)
     returning id`);
   if (claimed.length) return;
-  // Tatiana wrote from her phone or Wazzup's chat: history, and the bot keeps quiet in this chat
+  // Tatiana wrote from her phone or Wazzup's chat: history, and the bot keeps quiet in this chat. WhatsApp Business's own
+  // auto-reply is history only: nobody wrote, the bot goes on
+  const auto = autoReply(m.text);
   const [row] = await db
     .insert(messages)
-    .values({ conversationId, direction: "out", author: "operator", isEcho: true, text: m.text, attachments: m.attachments, externalMessageId: m.messageId, status: "sent", sentAt: new Date() })
+    .values({ conversationId, direction: "out", author: auto ? "system" : "operator", isEcho: true, text: m.text, attachments: m.attachments, externalMessageId: m.messageId, status: "sent", sentAt: new Date() })
     .onConflictDoNothing({ target: messages.externalMessageId })
     .returning({ id: messages.id });
   if (row)
     await db
       .update(conversations)
-      .set({ lastMessageAt: new Date(), assistantMutedAt: sql`coalesce(${conversations.assistantMutedAt}, now())`, handoffAt: null })
+      .set({ lastMessageAt: new Date(), ...(!auto && { assistantMutedAt: sql`coalesce(${conversations.assistantMutedAt}, now())`, handoffAt: null }) })
       .where(eq(conversations.id, conversationId));
 }
+
+// WhatsApp Business answers by itself (greeting, «Нет на месте», out of hours): it comes as an echo, like the manager's
+// message, and once muted the bot for a client asking prices (16.12.2026).
+// shortcut: the texts seen in the chats by 16.12.2026; a new auto-reply text goes into this list
+const AUTO_REPLIES = [
+  "Здравствуйте! Спасибо, что написали",
+  "Сейчас мы закрыты",
+  "Здравствуйте! Добро пожаловать в тепличный комплекс GULDALA",
+  "Спасибо за ваше сообщение! Мы не можем ответить",
+];
+export const autoReply = (text: string) => AUTO_REPLIES.some((a) => text.trim().startsWith(a));
+
+// The bot went quiet because the manager wrote (from the phone or the CRM), not by «Выключить» in the client card: her
+// message stands at the moment of muting. Only such a chat gets its bot back by itself (16.12.2026)
+export const mutedByMessage = (conv: SQL, mutedAt: SQL) =>
+  sql`exists (select 1 from messages o where o.conversation_id = ${conv} and o.author = 'operator'
+    and o.created_at between ${mutedAt} - interval '1 minute' and ${mutedAt} + interval '1 minute')`;
 
 // Statuses only move forward: a late «delivered» doesn't undo «read»
 const BEFORE = { sent: ["queued"], delivered: ["queued", "sent"], read: ["queued", "sent", "delivered"], error: ["queued", "sent", "delivered"] } as const;

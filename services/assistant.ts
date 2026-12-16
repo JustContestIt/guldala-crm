@@ -10,6 +10,7 @@ import { assistantRuns, clients, conversations, messages, orderItems, orders, pr
 import { chatAllowed, messaging, type MessagingProvider } from "@/integrations/messaging";
 import { DEFAULT_EFFORT, DEFAULT_MODEL, EFFORTS, respond, type Effort, type Model, type Tool } from "@/integrations/openai";
 import { toCsv } from "@/lib/csv";
+import { inTurn } from "@/lib/inturn";
 import { addDays, almatyDay, dm, dmhm, dmyhm, numbered, prettyPhone, tenge } from "@/lib/format";
 import { num, obj, str } from "@/lib/json";
 import { balanceOf, dueOf } from "@/lib/board";
@@ -18,18 +19,22 @@ import { balanceDue, doublePrice, negotiableFrom, prepayDiscountTerms, whiteMaxP
 import { STATUS_LABEL } from "@/lib/status";
 import { BOT_GREETING, BOT_GREETING_KZ } from "@/lib/templates";
 import { currentSeason, productOpts, seasonRules, tulips, type Season } from "./catalog";
-import { sendDraft, type Inbound } from "./messages";
-import { notifyManager, handoffAlert } from "./notify";
+import { mutedByMessage, sendDraft, type Inbound } from "./messages";
+import { notifyManager, handoffAlert, waitAlert } from "./notify";
 import { markPayReady, paidSql, setPrepaymentPct } from "./orders";
 import { createPrefill, createSiteOrder, seasonCurrent } from "./public";
 import { COLORS, readState, saveState, type Color } from "./settings";
 
-const SETTLE_MS = 5_000; // clients send two or three messages in a row: one answer to all of them
+// clients send two or three messages in a row: one answer to all of them; on prod they add the next one 11–14 s later (16.12.2026)
+const SETTLE_MS = 15_000;
 const MAX_STEPS = 6;
 const ANSWERED = ["text", "image", "audio", "video", "document"]; // a client writing; calls and system notes get no answer
 // who takes over from the bot (call 14.12.2026: Гульзира, not Татьяна); restrictions.md and knowledge.md name her in words
 const MANAGER = { who: "менеджер Гульзира", to: "менеджеру Гульзире" };
 const FOLLOW_UP_HOURS = [10, 19]; // Almaty: the bot writes first only in working hours
+const WAIT_ALERT_MIN = 15; // a client waits this long in the manager's chat: a Telegram alert (16.12.2026)
+const TAKE_OVER_MIN = 45; // and this long: the bot answers itself
+const ALERT_HOURS = [9, 19]; // Almaty: the managers' day; at night only the bot picks the chat up
 
 export const MODES = ["off", "draft", "auto"] as const;
 export type AssistantSettings = { mode: (typeof MODES)[number]; model: string; effort: Effort };
@@ -43,6 +48,7 @@ type Ctx = {
   acted: boolean;
   greet: { text: string; first: boolean } | null; // the CRM's hello before the bot's text
   followUp: string | null; // the bot writes first: what it agreed to come back to
+  takeOver: boolean; // the manager left the client's messages unanswered: the bot answers in her chat
 };
 type Args = Record<string, unknown>;
 
@@ -240,7 +246,9 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
       total: r.total,
       prepayment: r.prepaymentAmount,
       status: r.holdUntil ? `бронь до ${dmhm(r.holdUntil)}` : "ждёт подтверждения менеджера",
-      sent: "Клиенту уже ушло подтверждение с номером и составом — не повторяй его",
+      sent: r.repeat
+        ? "Этот заказ клиент уже оформил несколько минут назад, второй не создан. Скажи коротко, что заказ уже оформлен, и назови номер"
+        : "Клиенту уже ушло подтверждение с номером и составом — не повторяй его",
     };
   },
 
@@ -423,6 +431,9 @@ async function context(c: Ctx) {
     c.followUp
       ? `Клиент замолчал, ты договорился написать ему снова: «${c.followUp}». Напиши первым одно короткое сообщение на языке клиента и продолжи разговор с этого места, без давления. Заказ уже оформлен, клиент отказался или писать не о чем — верни пустой текст.`
       : "",
+    c.takeOver
+      ? `С клиентом переписывался ${MANAGER.who}, но на последние сообщения клиента никто не ответил уже ${TAKE_OVER_MIN} минут. Ответь сам по истории переписки, как обычно. Ответа не нужно (спасибо, ок, смайлик) — верни пустой текст. Не пиши, что менеджер занят или не ответил.`
+      : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -500,13 +511,21 @@ async function answer(text: string, m: Inbound, c: Ctx, provider: MessagingProvi
 
 // A new client message (receiveWebhook) → an answer: a draft for the manager or, in `auto`, sent right away.
 // Silent when the season's mode is off, the chat is muted, there is no OPENAI_API_KEY or the number isn't a test one.
-// With followUp the bot writes first (followUps below): m is then the client's last message
-export async function replyTo(m: Inbound, deps: { model?: Model; provider?: MessagingProvider; settleMs?: number; followUp?: string } = {}) {
-  const { model = respond, provider = messaging(), settleMs = SETTLE_MS } = deps;
+// With followUp the bot writes first (followUps below): m is then the client's last message; with takeOver it answers in a chat
+// the manager left unanswered (waitingClients below)
+type ReplyDeps = { model?: Model; provider?: MessagingProvider; settleMs?: number; followUp?: string; takeOver?: boolean };
+export async function replyTo(m: Inbound, deps: ReplyDeps = {}) {
+  const { settleMs = SETTLE_MS } = deps;
   const [a, season] = await Promise.all([assistantSettings(), currentSeason()]);
-  const mode = a.mode;
-  if (!season || mode === "off" || !process.env.OPENAI_API_KEY || !chatAllowed(m.chatId) || !ANSWERED.includes(m.type)) return;
+  if (!season || a.mode === "off" || !process.env.OPENAI_API_KEY || !chatAllowed(m.chatId) || !ANSWERED.includes(m.type)) return;
   await new Promise((r) => setTimeout(r, settleMs));
+  // one chat's answers go one after another, each seeing what the one before did: «Қашан?» sent while the bot was thinking got a second answer blind to the first (16.12.2026)
+  await inTurn(`chat:${m.conversationId}`, () => reply(m, deps, a, season));
+}
+
+async function reply(m: Inbound, deps: ReplyDeps, a: AssistantSettings, season: Season) {
+  const { model = respond, provider = messaging() } = deps;
+  const mode = a.mode as Ctx["mode"];
   const started = Date.now();
   const prompt = await instructions(season);
   const steps: RunStep[] = [];
@@ -518,7 +537,7 @@ export async function replyTo(m: Inbound, deps: { model?: Model; provider?: Mess
     const past = await history(m.conversationId);
     const greet = await greeting(m.conversationId, m.clientId, past);
     const followUp = deps.followUp ?? null;
-    const c: Ctx = { season, mode, clientId: m.clientId, conversationId: m.conversationId, phone: `+${m.chatId}`, acted: false, greet, followUp };
+    const c: Ctx = { season, mode, clientId: m.clientId, conversationId: m.conversationId, phone: `+${m.chatId}`, acted: false, greet, followUp, takeOver: !!deps.takeOver };
     // one follow-up per pause: the one being sent can't book another
     const tools = TOOLS.filter((t) => (mode === "auto" || t.name !== "create_order") && !(followUp !== null && t.name === "follow_up"));
     const input: ResponseInputItem[] = [{ role: "developer", content: await context(c) }, ...past];
@@ -571,6 +590,39 @@ export async function followUps(now = new Date(), deps: { model?: Model; provide
     sent++;
   }
   return sent;
+}
+
+// The 10-minute timer: chats the manager took over (her message quieted the bot) where the client's messages hang unanswered
+// (Nikita 16.12.2026). At 15 minutes, in the managers' day, a Telegram alert; at 45 the bot takes the chat back and answers.
+// A chat quieted by «Выключить» in the client card gets the alert only. Waits over 12 hours are old news, left alone
+export async function waitingClients(now = new Date(), deps: { model?: Model; provider?: MessagingProvider } = {}) {
+  const at = sql`${now.toISOString()}::timestamptz`;
+  const rows = await db.execute<{ id: string; client_id: string; chat_id: string; name: string; company: string | null; phone: string; waited: number; last: string; last_id: string; by_message: boolean }>(sql`
+    select c.id, c.client_id, c.external_id as chat_id, cl.name, cl.company, cl.phone, w.waited, w.last, w.last_id,
+      ${mutedByMessage(sql`c.id`, sql`c.assistant_muted_at`)} as by_message
+    from conversations c
+    join clients cl on cl.id = c.client_id
+    cross join lateral (
+      select floor(extract(epoch from ${at} - min(i.created_at)) / 60)::int as waited,
+        (array_agg(i.text order by i.created_at desc))[1] as last, (array_agg(i.id order by i.created_at desc))[1] as last_id
+      from messages i
+      where i.conversation_id = c.id and i.direction = 'in' and i.created_at <= ${at}
+        and i.created_at > coalesce((select max(o.created_at) from messages o where o.conversation_id = c.id and o.direction = 'out'
+          and o.author in ('operator', 'assistant') and o.status not in ('draft', 'error')), '-infinity')
+    ) w
+    where c.assistant_muted_at is not null and w.waited between ${WAIT_ALERT_MIN} and 720`);
+  const hour = (now.getUTCHours() + 5) % 24; // Almaty is UTC+5 all year
+  let took = 0;
+  for (const r of rows) {
+    // the timer passes this 10-minute window once: one alert per wait
+    if (r.waited < WAIT_ALERT_MIN + 10 && hour >= ALERT_HOURS[0] && hour < ALERT_HOURS[1])
+      await notifyManager("Клиент ждёт ответа", waitAlert({ id: r.client_id, name: r.name, company: r.company, phone: r.phone }, r.waited, r.last, r.by_message ? TAKE_OVER_MIN : null));
+    if (r.waited < TAKE_OVER_MIN || !r.by_message) continue;
+    await db.update(conversations).set({ assistantMutedAt: null }).where(eq(conversations.id, r.id));
+    await replyTo({ id: r.last_id, conversationId: r.id, clientId: r.client_id, chatId: r.chat_id, type: "text" }, { ...deps, settleMs: 0, takeOver: true });
+    took++;
+  }
+  return took;
 }
 
 export const RUN_FILTERS = ["error", "silent", "handoff"] as const;

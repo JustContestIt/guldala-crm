@@ -49,7 +49,7 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
   const { db } = await import("@/db");
   const s = await import("@/db/schema");
   const { receiveWebhook } = await import("./messages");
-  const { assistantSettings, followUps, replyTo, runLog, saveAssistantSettings } = await import("./assistant");
+  const { assistantSettings, followUps, replyTo, runLog, saveAssistantSettings, waitingClients } = await import("./assistant");
   const { saveState } = await import("./settings");
 
   const sent: string[] = [];
@@ -374,6 +374,99 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     await replyTo(first, { model: m.model, provider, settleMs: 0 });
     expect(m.asked).toHaveLength(0);
     expect(sent).toEqual([]);
+  });
+
+  const hook = (chatId: string, id: string, text: string, isEcho = false) =>
+    receiveWebhook(handleWebhook({ messages: [{ messageId: id, channelId: CH, chatType: "whatsapp", chatId, type: "text", text, ...(isEcho && { isEcho }) }] }));
+
+  it("WhatsApp Business's auto-reply doesn't quiet the bot; a day after the manager's last word it answers again, unless switched off by hand (16.12.2026)", async () => {
+    await hook(PHONE, "a-1", "Можно ваш прайс?");
+    await hook(PHONE, "a-2", "Здравствуйте! Спасибо, что написали. Мы скоро ответим.", true);
+    expect((await conversation()).assistantMutedAt).toBeNull();
+    const [auto] = await db.select().from(s.messages).where(eq(s.messages.externalMessageId, "a-2"));
+    expect(auto).toMatchObject({ author: "system", isEcho: true });
+
+    await hook(PHONE, "a-3", "Добрый день! Сейчас пришлю", true); // the manager herself
+    expect((await conversation()).assistantMutedAt).not.toBeNull();
+    const dayLater = async () => {
+      await db.execute(sql`update messages set created_at = created_at - interval '25 hours'`);
+      await db.execute(sql`update conversations set assistant_muted_at = assistant_muted_at - interval '25 hours'`);
+    };
+    await dayLater();
+    const [again] = await hook(PHONE, "a-4", "Так что с ценами?");
+    expect((await conversation()).assistantMutedAt).toBeNull();
+    await replyTo(again, { model: script("Цены от 200 ₸ за штуку.").model, provider, settleMs: 0 });
+    expect(sent.at(-1)).toContain("Цены от 200 ₸ за штуку.");
+
+    const { setAssistantMuted } = await import("./messages");
+    await setAssistantMuted((await conversation()).id, true);
+    await dayLater();
+    await hook(PHONE, "a-5", "Алло?");
+    expect((await conversation()).assistantMutedAt).not.toBeNull(); // «Выключить» by hand stays
+  });
+
+  it("a client waits in the manager's chat: an alert at 15 minutes in working hours, the bot answers at 45; switched off by hand, the alert only (16.12.2026)", async () => {
+    const t = (hm: string) => new Date(`2027-01-11T${hm}:00+05:00`);
+    const OTHER = "77011112233";
+    await hook(PHONE, "w-1", "Здравствуйте");
+    await hook(PHONE, "w-2", "Добрый день! Слушаю", true);
+    await hook(PHONE, "w-3", "Сколько стоят красные?");
+    await hook(OTHER, "o-1", "Есть белые?");
+    const { setAssistantMuted } = await import("./messages");
+    const other = (await db.select().from(s.conversations).where(eq(s.conversations.externalId, OTHER)))[0];
+    await setAssistantMuted(other.id, true);
+    // that day: hello at 11:00, the manager at 11:01, the questions at 11:30
+    for (const [id, hm] of [["w-1", "11:00"], ["w-2", "11:01"], ["w-3", "11:30"], ["o-1", "11:30"]])
+      await db.update(s.messages).set({ createdAt: t(hm) }).where(eq(s.messages.externalMessageId, id));
+    await db.update(s.conversations).set({ assistantMutedAt: t("11:01") }).where(eq(s.conversations.externalId, PHONE));
+    await db.update(s.conversations).set({ assistantMutedAt: t("11:00") }).where(eq(s.conversations.id, other.id));
+
+    const m = script("Красные — 200 ₸ за штуку.");
+    const alerts = async () => (await db.select().from(s.journal).where(eq(s.journal.action, "Клиент ждёт ответа"))).map((a) => a.result);
+    expect(await waitingClients(t("11:46"), { model: m.model, provider })).toBe(0);
+    expect(await alerts()).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/Клиент ждёт ответа 16 мин[\s\S]*Сколько стоят красные\?[\s\S]*через 29 мин ответит бот/),
+        expect.not.stringContaining("ответит бот"),
+      ]),
+    );
+    expect(await waitingClients(t("11:56"), { model: m.model, provider })).toBe(0);
+    expect(await alerts()).toHaveLength(2); // one alert per wait
+    expect(await waitingClients(t("12:16"), { model: m.model, provider })).toBe(1);
+    expect(m.asked[0].input[0]).toMatchObject({ content: expect.stringContaining("никто не ответил уже 45 минут") });
+    expect(sent.at(-1)).toContain("Красные — 200 ₸ за штуку.");
+    const after = await db.select().from(s.conversations);
+    expect(after.find((c) => c.externalId === PHONE)!.assistantMutedAt).toBeNull();
+    expect(after.find((c) => c.externalId === OTHER)!.assistantMutedAt).not.toBeNull();
+  });
+
+  it("two quick «да»: one order, the second answer names it; a third order waiting for the manager is refused; the alert flags a big bite of the stock (16.12.2026)", async () => {
+    await say("Я Айгуль", script([{ name: "update_client", args: { name: "Айгуль", company: null } }], "Приятно!").model);
+    const m = script([{ name: "create_order", args: order() }], "Оформила!", [{ name: "create_order", args: order() }], "Заказ уже оформлен.");
+    let second: Promise<void> | undefined;
+    // the client's second «да» comes while the bot is still booking the first
+    const model: Model = async (req) => {
+      if (!second) {
+        const [x] = await hook(PHONE, "yes-2", "Оформляйте");
+        second = replyTo(x, { model, provider, settleMs: 0 });
+      }
+      return m.model(req);
+    };
+    await say("да", model);
+    await second;
+    const [o, ...more] = await db.select().from(s.orders);
+    expect(more).toEqual([]);
+    expect(m.outputs(3)[0]).toMatchObject({ orderNumber: o.number, sent: expect.stringContaining("второй не создан") });
+    expect(sent.slice(-2)).toEqual(["Оформила!", "Заказ уже оформлен."]);
+
+    await say("И ещё 50 пачек розовых", script([{ name: "create_order", args: order({ items: [{ product: "Розовый классический", packs: 50 }] }) }], "Готово.").model);
+    const third = script([{ name: "create_order", args: order({ items: [{ product: "Красный классический", packs: 4 }] }) }], "Пока не получится.");
+    await say("И 4 пачки красных", third.model);
+    expect(third.outputs(1)[0].error).toMatch(/уже 2 заказа ждут подтверждения менеджера/);
+    expect(await db.select().from(s.orders)).toHaveLength(2);
+    const alerts = (await db.select().from(s.journal).where(eq(s.journal.action, "Новый заказ")).orderBy(asc(s.journal.createdAt))).map((a) => a.result);
+    expect(alerts).toEqual([expect.stringContaining("Первый заказ клиента"), expect.stringContaining("Много со Склада: Розовый классический — 50 % свободного")]);
+    expect(alerts[1]).not.toContain("Первый заказ");
   });
 
   it("answers a burst once, a repeated webhook never, and nothing without a key or with the mode off", async () => {

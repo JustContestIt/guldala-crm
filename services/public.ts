@@ -1,18 +1,19 @@
 // What the site reads and writes (site/docs/crm-contract.md). Shapes are the contract's; every number comes
 // from the same services and lib/calc the CRM screens use.
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { clients, conversations, orders } from "@/db/schema";
+import { clients, conversations, orderItems, orders } from "@/db/schema";
 import { callbackUrl, paymentProvider } from "@/integrations/payments";
 import { availableStems, dueOnline, type TulipType } from "@/lib/calc";
 import { almatyDay, dm, hhmm, normalizePhone, tenge } from "@/lib/format";
 import { balanceDue, DEFAULT_SETTINGS, doublePrice, negotiableFrom, prepayDiscountTerms, whiteMaxPct } from "@/lib/settings";
+import { inTurn } from "@/lib/inturn";
 import { varietyNames } from "@/lib/slug";
 import { orderText } from "@/lib/templates";
 import { currentSeason, seasonRules, stockInput, tulips } from "./catalog";
 import { orderPlaced } from "./notify";
 import { sendMessage, whatsappConversation } from "./messages";
-import { createOrder, openOnlinePayment, orderCard, orderView, totalsByPct, type Channel } from "./orders";
+import { createOrder, openOnlinePayment, orderCard, orderView, totalsByPct, type Channel, type OrderCardData } from "./orders";
 
 export const SITE_PCTS = [40, 60, 80, 100]; // the site and the assistant offer these prepayments
 const DAY = 86_400_000;
@@ -92,6 +93,67 @@ export type SiteOrder = {
 export async function createSiteOrder(o: SiteOrder, channel: Channel = "site") {
   const slot = /^(\d{2}:\d{2})/.exec(o.pickupSlot)?.[1] ?? null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(o.pickupDate) || !slot) return { ok: false as const, error: "Укажите дату и время выдачи" };
+  const phone = normalizePhone(o.client.phone) ?? "";
+  // one phone's orders one after another, so a repeat sees the first one
+  return inTurn(`order:${phone}`, async () => {
+    const before = await placedBefore(phone, o);
+    if (before.repeat) return placed((await orderCard(before.repeat))!, true);
+    if (before.waiting.length >= MAX_WAITING)
+      return {
+        ok: false as const,
+        error: `У вас уже ${before.waiting.length} заказа ждут подтверждения менеджера: ${before.waiting.join(", ")}. Новый можно оформить после подтверждения, изменить эти — написав нам в WhatsApp.`,
+      };
+    return place(o, channel, slot);
+  });
+}
+
+const MAX_WAITING = 2; // «Новый» orders of one client at once (16.12.2026): nobody books the whole warehouse with unconfirmed orders
+
+// The client's same order again within half an hour («оформите» to the bot 30 s after it placed the order, a double click on the site) is the first one,
+// answered again without a second order (16.12.2026). Lines compare by variety and packs, in any order
+const linesKey = (ls: { productId: string; packs: number }[]) => {
+  const m = new Map<string, number>();
+  for (const l of ls) if (l.packs > 0) m.set(l.productId, (m.get(l.productId) ?? 0) + l.packs);
+  return [...m]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([id, n]) => `${id}:${n}`)
+    .join(",");
+};
+
+async function placedBefore(phone: string, o: SiteOrder) {
+  const recent = sql<boolean>`${orders.createdAt} > now() - interval '30 minutes'`;
+  const mine = await db
+    .select({ id: orders.id, number: orders.number, status: orders.status, pickupDate: orders.pickupDate, recent })
+    .from(orders)
+    .innerJoin(clients, eq(clients.id, orders.clientId))
+    .where(and(eq(clients.phone, phone), inArray(orders.status, ["new", "confirmed"]))) // a lapsed booking ordered anew is a new order
+    .orderBy(orders.createdAt);
+  const same = mine.filter((r) => r.recent && r.pickupDate === o.pickupDate);
+  const items = same.length
+    ? await db
+        .select({ orderId: orderItems.orderId, productId: orderItems.productId, packs: orderItems.qtyPacks })
+        .from(orderItems)
+        .where(inArray(orderItems.orderId, same.map((r) => r.id)))
+    : [];
+  const want = linesKey(o.items);
+  return {
+    repeat: same.find((r) => linesKey(items.filter((i) => i.orderId === r.id)) === want)?.id,
+    waiting: mine.filter((r) => r.status === "new").map((r) => r.number),
+  };
+}
+
+const placed = (card: OrderCardData, repeat: boolean) => ({
+  ok: true as const,
+  repeat, // the same order came again: nothing new was created or sent
+  orderNumber: card.order.number,
+  token: card.order.publicToken,
+  holdUntil: card.order.holdUntil,
+  total: card.order.total,
+  prepaymentAmount: card.money.prepayment,
+  pricesLockedAt: card.order.priceLockedAt,
+});
+
+async function place(o: SiteOrder, channel: Channel, slot: string) {
   // no BIN field in clients (spec §6): who the invoice is for travels in the comment. Since the call of 14.12.2026 a legal
   // entity gives only its name («legal» from the site, «ip» / «too» from the bot); the manager asks the rest herself
   const { legalType: t, orgName, bin } = o.client;
@@ -124,15 +186,7 @@ export async function createSiteOrder(o: SiteOrder, channel: Channel = "site") {
   const sent = await sendMessage({ phone: card.client.phone, text: orderText("booking", orderView(card)), templateKey: "booking", orderId: r.id }, null);
   console.log(`[${channel}] заказ ${r.number} (${r.status}) от ${card.client.phone}, ${tenge(card.order.total)}; booking: ${sent.ok ? sent.provider : sent.error}`);
   await orderPlaced(card, channel, o.client); // the manager's Telegram alert (14.12.2026)
-  return {
-    ok: true as const,
-    orderNumber: r.number,
-    token: card.order.publicToken,
-    holdUntil: card.order.holdUntil,
-    total: card.order.total,
-    prepaymentAmount: card.money.prepayment,
-    pricesLockedAt: card.order.priceLockedAt,
-  };
+  return placed(card, false);
 }
 
 // GET /public/orders/{token}: the client's order page; opening it reprices an unlocked order like the CRM card does
