@@ -14,10 +14,11 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const { order: o, client: c, items, payments, money: m } = card;
   const pdf = await waybillPdf({
     number: o.number,
-    date: dmy(almatyDay(new Date())),
+    // an issued order's waybill carries the day it was handed out, whenever it is printed again (Nikita 17.12.2026)
+    date: dmy(almatyDay(o.issuedAt ?? new Date())),
     from: `Guldala Tulpan, ${PLACE}`,
     to: [c.company, c.name, prettyPhone(c.phone)].filter(Boolean).join(", "),
-    pickup: `${o.pickupDate ? `${dmy(o.pickupDate)}${o.pickupTime ? ` ${hhmm(o.pickupTime)}` : ""}` : "дата не задана"}, ${o.pickupMethod === "delivery" ? `доставка (${DELIVERY_NOTE})` : "самовывоз"}`,
+    pickup: `${o.issuedAt ? `выдан ${dmyhm(o.issuedAt)}` : o.pickupDate ? `${dmy(o.pickupDate)}${o.pickupTime ? ` ${hhmm(o.pickupTime)}` : ""}` : "дата не задана"}, ${o.pickupMethod === "delivery" ? `доставка (${DELIVERY_NOTE})` : "самовывоз"}`,
     bouquets: o.bouquets,
     bouquetPrice: o.bouquetPrice,
     lines: items.map((i) => ({ label: i.substituteName ?? i.name, packs: i.qtyPacks, per: i.packSize, stems: i.qtyStems, price: i.unitPrice, sum: i.lineTotal })),

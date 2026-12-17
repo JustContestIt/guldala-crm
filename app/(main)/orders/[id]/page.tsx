@@ -23,11 +23,11 @@ import { Sheet } from "@/components/Sheet";
 import { Stepper } from "@/components/Stepper";
 import { BackLink, Field, StatusBadge } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
-import { left, payReady } from "@/lib/board";
+import { left, payReady, pickupOf } from "@/lib/board";
 import { discountAmount } from "@/lib/calc";
 import { describeEvent } from "@/lib/events";
 import { LETTER_STATUSES } from "@/lib/letters";
-import { almatyDay, dm, dmhm, hhmm, numbered, prettyPhone, tenge } from "@/lib/format";
+import { almatyDay, dm, dmhm, numbered, prettyPhone, tenge } from "@/lib/format";
 import { lineLabel } from "@/lib/colors";
 import { pctOptions } from "@/lib/settings";
 import { ORDER_TEMPLATES, orderText, recipe, type OrderTemplate } from "@/lib/templates";
@@ -173,9 +173,9 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <span>{o.priceLockedAt ? `зафиксирована ${dm(almatyDay(o.priceLockedAt))}` : "по сетке на сегодня"}</span>
         </div>
         <div className="flex justify-between gap-3">
-          <span className="text-muted">Выдача</span>
+          <span className="text-muted">{o.issuedAt ? "Выдан" : "Выдача"}</span>
           <span className="text-right">
-            {o.pickupDate ? `${dm(o.pickupDate)}${o.pickupTime ? ` ${hhmm(o.pickupTime)}` : ""}` : "дата не задана"}
+            {pickupOf(o) ?? "дата не задана"}
             {o.pickupMethod === "delivery" ? ", доставка" : ", самовывоз"}
             {o.storageRequested && ", холодильник"}
           </span>

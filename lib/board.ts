@@ -1,16 +1,31 @@
 // Orders board of spec §5.4: the «что ждём» line of a card; the money in and left is its own line (paidLine, 10.12.2026)
 import { prepaymentAmount, type Status } from "./calc";
-import { dm, dmhm, hhmm, tenge } from "./format";
+import { almatyDay, dm, dmhm, hhmm, hm, tenge } from "./format";
 import { STATUS_HINT, STATUS_LABEL } from "./status";
 
-export type WaitRow = { status: Status; total: number; paid: number; prepaymentPct: number; holdUntil: Date | null; pickupDate: string | null; pickupTime: string | null };
+export type WaitRow = {
+  status: Status;
+  total: number;
+  paid: number;
+  prepaymentPct: number;
+  holdUntil: Date | null;
+  pickupDate: string | null;
+  pickupTime: string | null;
+  issuedAt?: Date | null;
+};
 
 // «Клиент готов оплатить: выставьте счёт» (10.12.2026): the client said so to the bot and no invoice or payment has answered it yet
 export const payReady = (r: { status: Status; payReadyAt: Date | null }) => !!r.payReadyAt && (r.status === "new" || r.status === "confirmed");
 
 export const balanceOf = (r: WaitRow) => Math.max(0, r.total - r.paid);
 export const dueOf = (r: WaitRow) => Math.max(0, prepaymentAmount(r.total, r.prepaymentPct) - r.paid);
-const pickupOf = (r: WaitRow) => (r.pickupDate ? `${dm(r.pickupDate)}${r.pickupTime ? ` ${hhmm(r.pickupTime)}` : ""}` : null);
+// An issued order shows the moment it was handed out, not the planned pickup (Nikita 17.12.2026)
+type When = Pick<WaitRow, "pickupDate" | "pickupTime" | "issuedAt">;
+export const whenOf = (r: When) => (r.issuedAt ? { day: almatyDay(r.issuedAt), time: hm(r.issuedAt) } : { day: r.pickupDate, time: r.pickupTime });
+export const pickupOf = (r: When) => {
+  const w = whenOf(r);
+  return w.day ? `${dm(w.day)}${w.time ? ` ${hhmm(w.time)}` : ""}` : null;
+};
 
 export function waiting(r: WaitRow) {
   const pickup = pickupOf(r);
@@ -23,7 +38,7 @@ export function waiting(r: WaitRow) {
     case "ready":
       return pickup ? `выдача ${pickup}` : "дата выдачи не задана";
     case "issued":
-      return "выдан";
+      return r.issuedAt ? `выдан ${dmhm(r.issuedAt)}` : "выдан";
     case "expired":
       return "бронь истекла: возобновить или забыть";
     case "cancelled":

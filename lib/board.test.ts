@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Status } from "./calc";
-import { CLOSED_SHOWN, COL_LABEL, groupBoard, paidLine, payReady, type WaitRow } from "./board";
+import { CLOSED_SHOWN, COL_LABEL, groupBoard, paidLine, payReady, pickupOf, waiting, type WaitRow } from "./board";
 
 describe("groupBoard: the funnel of 16.12.2026", () => {
   const rows = (
@@ -52,5 +52,16 @@ describe("the money and the «готов оплатить» mark of a card (10.1
     const at = new Date();
     expect([payReady({ status: "new", payReadyAt: at }), payReady({ status: "confirmed", payReadyAt: at })]).toEqual([true, true]);
     expect([payReady({ status: "prepaid", payReadyAt: at }), payReady({ status: "confirmed", payReadyAt: null })]).toEqual([false, false]);
+  });
+});
+
+describe("an issued order shows when it was handed out, not the planned day (Nikita 17.12.2026)", () => {
+  const row: WaitRow = { status: "issued", total: 78_000, paid: 78_000, prepaymentPct: 0, holdUntil: null, pickupDate: "2027-02-27", pickupTime: "10:00:00" };
+
+  it("takes the issue moment in Almaty over the pickup date", () => {
+    const issuedAt = new Date("2026-12-17T09:30:00Z"); // 14:30 in Almaty
+    expect(pickupOf({ ...row, issuedAt })).toBe("17.12 14:30");
+    expect(waiting({ ...row, issuedAt })).toBe("выдан 17.12 14:30");
+    expect(pickupOf(row)).toBe("27.02 10:00");
   });
 });

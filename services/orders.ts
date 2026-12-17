@@ -913,6 +913,7 @@ export async function orderList(f: { seasonId: string; statuses: Status[]; q: st
       bouquets: orders.bouquets,
       createdAt: orders.createdAt,
       updatedAt: orders.updatedAt,
+      issuedAt: orders.issuedAt,
       name: clients.name,
       company: clients.company,
       phone: clients.phone,

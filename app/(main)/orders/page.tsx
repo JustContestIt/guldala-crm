@@ -9,8 +9,8 @@ import { ScrollTop } from "@/components/ScrollTop";
 import { db } from "@/db";
 import { seasons } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
-import { balanceOf, COL_HINT, COL_LABEL, colOf, dueOf, groupBoard, left, paidLine, payReady, waiting, type Col } from "@/lib/board";
-import { dm, dmhm, hhmm, prettyPhone, tenge } from "@/lib/format";
+import { balanceOf, COL_HINT, COL_LABEL, colOf, dueOf, groupBoard, left, paidLine, payReady, pickupOf, waiting, whenOf, type Col } from "@/lib/board";
+import { dmhm, prettyPhone, tenge } from "@/lib/format";
 import { DROP_LABEL } from "@/lib/status";
 import { currentSeason } from "@/services/catalog";
 import { leads } from "@/services/messages";
@@ -297,7 +297,13 @@ const Excel = ({ href }: { href: string }) => (
 type Sort = "created" | "pickup" | "total" | "balance";
 const SORTS: Record<Sort, { label: string; cmp: (a: OrderListRow, b: OrderListRow) => number }> = {
   created: { label: "Создан", cmp: (a, b) => +b.createdAt - +a.createdAt },
-  pickup: { label: "Выдача", cmp: (a, b) => (a.pickupDate ?? "9").localeCompare(b.pickupDate ?? "9") || (a.pickupTime ?? "9").localeCompare(b.pickupTime ?? "9") },
+  pickup: {
+    label: "Выдача",
+    cmp: (a, b) => {
+      const [x, y] = [whenOf(a), whenOf(b)];
+      return (x.day ?? "9").localeCompare(y.day ?? "9") || (x.time ?? "9").localeCompare(y.time ?? "9");
+    },
+  },
   total: { label: "Сумма", cmp: (a, b) => b.total - a.total },
   balance: { label: "Остаток", cmp: (a, b) => balanceOf(b) - balanceOf(a) },
 };
@@ -372,7 +378,7 @@ function OrderTable({ rows, stage, sort, href, excel }: { rows: OrderListRow[]; 
                 <td className={`${num} border-b border-line font-semibold`}>{tenge(r.total)}</td>
                 <td className={`${num} border-b border-line`}>{r.paid ? tenge(r.paid) : "—"}</td>
                 <td className={`${num} border-b border-line`}>{!dead(r) && balanceOf(r) ? tenge(balanceOf(r)) : "—"}</td>
-                <td className="border-b border-line px-2 py-2 whitespace-nowrap tabular-nums">{r.pickupDate ? `${dm(r.pickupDate)} ${hhmm(r.pickupTime)}` : "—"}</td>
+                <td className="border-b border-line px-2 py-2 whitespace-nowrap tabular-nums">{pickupOf(r) ?? "—"}</td>
                 <td className="border-b border-line px-2 py-2 whitespace-nowrap text-muted tabular-nums">{dmhm(r.createdAt)}</td>
               </tr>
             ))}
