@@ -105,57 +105,134 @@ export async function deleteClient(id: string) {
   });
 }
 
-// A pasted table (Excel, Google Sheets, a phone's notes) or a CSV: one client per line, the phone in any column,
-// then name and shop in the order they come. Known phones only get an empty name / shop filled; Tatiana's data stays.
+// The import (17.12.2026: Алиям fills the template or brings any table): a header row names the columns, in any order,
+// by the template's heads or their usual other names; a column the CRM has no field for (№, ИИН, адрес…) is left out.
+// Checked in this order: «Контактный телефон» is a phone, «Название магазина» a shop
+export const IMPORT_FIELDS = {
+  phone: { head: "Телефон", also: "Номер, Тел., WhatsApp", re: /телефон|^тел(?![а-я])|phone|номер|whatsapp|ватсап|вотсап|сотов|^моб/ },
+  email: { head: "Email", also: "Почта, E-mail", re: /mail|почт/ },
+  company: { head: "Магазин / компания", also: "Магазин, Компания, Организация", re: /магазин|компан|организац|фирм|company|shop/ },
+  clientType: { head: "Тип", also: "Тип клиента, Категория", re: /^тип|категор|type/ },
+  notes: { head: "Заметки", also: "Примечание, Комментарий", re: /замет|примеч|коммент|note/ },
+  name: { head: "Имя", also: "ФИО, Клиент, Контактное лицо, Наименование", re: /фио|имя|^клиент|контакт|наименован|name/ },
+} as const;
+type ImportField = keyof typeof IMPORT_FIELDS;
+const plain = (s: string) => s.trim().toLowerCase().replace(/ё/g, "е");
+const fieldOf = (head: string) => (Object.keys(IMPORT_FIELDS) as ImportField[]).find((f) => head.trim() && IMPORT_FIELDS[f].re.test(plain(head)));
+// «Цветочный магазин» in any case → flower_shop; the old «Перекупщик» too. Anything else (as «Физ. лицо») → «Новый»
+const TYPE_BY_LABEL = new Map<string, ClientType>([...Object.entries(CLIENT_TYPES).map(([k, v]) => [plain(v), k as ClientType] as const), ["перекупщик", "reseller"]]);
+
 const PHONE_IN_TEXT = /(?<!\d)(?:\+?7|8)[\s()-]*\d(?:[\s()-]*\d){9}(?!\d)/;
 const cellsOf = (line: string) =>
   line
     .split(line.includes("\t") ? "\t" : line.includes(";") ? ";" : ",")
     .map((x) => x.trim().replace(/^"|"$/g, "").trim()); // empty cells keep their place: «телефон;;магазин»
+// a pasted table (Excel, Google Sheets, a phone's notes) or a CSV: one row per line
+export const textTable = (text: string) => text.split(/\r?\n/).map(cellsOf);
 
-export function parseClients(text: string) {
-  const rows: { phone: string; name: string; company: string }[] = [];
+export type ImportRow = { phone: string; name: string; company: string; email: string | null; clientType: ClientType | null; notes: string };
+
+// One client per row with a Kazakhstan number. Under a header row (two known heads or more, no phone) the cells go by
+// their columns; without one, the phone sits in any column and the name and shop follow in the order they come.
+// The phone is looked for in its column, then in every cell: in the 1C list it sits under «БИН/ИИН»
+export function parseClients(table: string[][]) {
+  const rows: ImportRow[] = [];
   let skipped = 0;
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    let cells = cellsOf(line);
-    let phone = cells.map(normalizePhone).find(Boolean);
-    if (phone) cells = cells.filter((x) => normalizePhone(x) !== phone);
-    else {
-      // «Айгуль +7 777 123 45 67»: the number inside a cell
-      const m = PHONE_IN_TEXT.exec(line);
-      phone = m ? normalizePhone(m[0]) : null;
-      if (m) cells = cellsOf(line.replace(m[0], ""));
+  let cols: Partial<Record<ImportField, number>> | null = null;
+  let columns = ""; // what the header row was read as, for the result line
+  for (const raw of table) {
+    const cells = raw.map((x) => x.trim());
+    if (!cells.some(Boolean)) continue;
+    let phone = normalizePhone(cells[cols?.phone ?? -1] ?? "") ?? cells.map(normalizePhone).find(Boolean) ?? null;
+    const whole = !!phone;
+    if (!phone) {
+      // «Айгуль +7 777 123 45 67»: the number inside a cell, the rest of the cell stays
+      const at = cells.findIndex((x) => PHONE_IN_TEXT.test(x));
+      if (at >= 0) {
+        const m = PHONE_IN_TEXT.exec(cells[at])!;
+        phone = normalizePhone(m[0]);
+        cells[at] = cells[at].replace(m[0], "").trim();
+      }
     }
     if (!phone) {
-      skipped++; // a header or a line without a Kazakhstan number
+      const found = cells.map(fieldOf);
+      if (new Set(found.filter(Boolean)).size < 2) {
+        skipped++; // a title, a group line («Клиент») or a line without a Kazakhstan number
+        continue;
+      }
+      const c: Partial<Record<ImportField, number>> = {};
+      for (const [i, f] of found.entries()) if (f && c[f] === undefined) c[f] = i; // two «Телефон» columns: the first
+      cols = c;
+      const used = (Object.entries(c) as [ImportField, number][]).map(([f, i]) => (cells[i] === IMPORT_FIELDS[f].head ? cells[i] : `${cells[i]} → ${IMPORT_FIELDS[f].head}`));
+      const unused = cells.filter((h, i) => h && !Object.values(c).includes(i));
+      columns = `Колонки: ${used.join(", ")}${unused.length ? `; не взяли: ${unused.join(", ")}` : ""}`;
       continue;
     }
-    const [name = "", company = ""] = cells;
-    rows.push({ phone, name: name.slice(0, 100), company: company.slice(0, 150) });
+    if (!cols) {
+      const [name = "", company = ""] = whole ? cells.filter((x) => normalizePhone(x) !== phone) : cells;
+      rows.push({ phone, name: name.slice(0, 100), company: company.slice(0, 150), email: null, clientType: null, notes: "" });
+      continue;
+    }
+    const c = cols;
+    const get = (f: ImportField) => cells[c[f] ?? -1] ?? "";
+    rows.push({
+      phone,
+      name: get("name").slice(0, 100),
+      company: get("company").slice(0, 150),
+      email: normalizeEmail(get("email")) ?? null, // not an address → none
+      clientType: TYPE_BY_LABEL.get(plain(get("clientType"))) ?? null,
+      notes: get("notes").slice(0, 2000),
+    });
   }
-  return { rows, skipped };
+  return { rows, skipped, columns };
 }
 
-export async function importClients(text: string) {
-  const { rows, skipped } = parseClients(text);
-  if (!rows.length) return { ok: false as const, error: "Не нашли ни одного телефона +7… — проверьте текст" };
+// New phones come in whole («Новый» without a known type); a known phone only gets its empty fields filled and its type
+// set while it is «Новый»: Tatiana's data stays
+export async function importClients(table: string[][]) {
+  const { rows, skipped, columns } = parseClients(table);
+  if (!rows.length) return { ok: false as const, error: "Не нашли ни одного телефона +7… — проверьте файл или текст" };
   let added = 0;
   let updated = 0;
   for (const r of rows) {
     const [row] = await db
       .insert(clients)
-      .values({ phone: r.phone, name: r.name, company: r.company || null, source: "import" })
+      .values({ phone: r.phone, name: r.name, company: r.company || null, email: r.email, clientType: r.clientType ?? "new", notes: r.notes, source: "import" })
       .onConflictDoUpdate({
         target: clients.phone,
-        set: { name: sql`coalesce(nullif(${clients.name}, ''), excluded.name)`, company: sql`coalesce(nullif(${clients.company}, ''), excluded.company)` },
-        setWhere: sql`(${clients.name} = '' and excluded.name <> '') or (coalesce(${clients.company}, '') = '' and excluded.company is not null)`,
+        set: {
+          name: sql`coalesce(nullif(${clients.name}, ''), excluded.name)`,
+          company: sql`coalesce(nullif(${clients.company}, ''), excluded.company)`,
+          email: sql`coalesce(${clients.email}, excluded.email)`,
+          notes: sql`case when ${clients.notes} = '' then excluded.notes else ${clients.notes} end`,
+          clientType: sql`case when ${clients.clientType} = 'new' then excluded.client_type else ${clients.clientType} end`,
+        },
+        setWhere: sql`(${clients.name} = '' and excluded.name <> '') or (coalesce(${clients.company}, '') = '' and excluded.company is not null)
+          or (${clients.email} is null and excluded.email is not null) or (${clients.notes} = '' and excluded.notes <> '')
+          or (${clients.clientType} = 'new' and excluded.client_type <> 'new')`,
       })
       .returning({ fresh: sql<boolean>`xmax = 0` });
     if (row?.fresh) added++;
     else if (row) updated++;
   }
-  return { ok: true as const, added, updated, same: rows.length - added - updated, skipped };
+  return { ok: true as const, added, updated, same: rows.length - added - updated, skipped, columns };
+}
+
+// «Скачать шаблон»: the heads the import reads, «Тип» as a dropdown of the CRM's types
+export function clientsTemplate() {
+  const f = IMPORT_FIELDS;
+  return toXlsx(
+    "Клиенты",
+    [
+      { head: f.phone.head, width: 18 },
+      { head: f.name.head, width: 22 },
+      { head: f.company.head, width: 26 },
+      { head: f.clientType.head, width: 24, list: Object.values(CLIENT_TYPES) },
+      { head: f.email.head, width: 24 },
+      { head: f.notes.head, width: 50, kind: "wrap" },
+    ],
+    [],
+  );
 }
 
 // «Выгрузить»: the same list as on screen, an Excel sheet to read and filter (Nikita 16.12.2026: the CSV opened plain)

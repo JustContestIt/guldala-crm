@@ -3,7 +3,7 @@
 // a few XML files: written here with node:zlib, no library
 import * as zlib from "node:zlib"; // a named { crc32 } import breaks vitest's start
 
-export type XlsxColumn = { head: string; width: number; kind?: "text" | "int" | "money" | "date" | "wrap" };
+export type XlsxColumn = { head: string; width: number; kind?: "text" | "int" | "money" | "date" | "wrap"; list?: string[] }; // list: a dropdown of values
 export type XlsxCell = string | number | null; // a date is "YYYY-MM-DD"
 
 const STYLE = { head: 1, text: 2, int: 3, money: 4, date: 5, wrap: 6 } as const;
@@ -42,13 +42,16 @@ export function sheetXml(columns: XlsxColumn[], rows: XlsxCell[][]) {
   const last = `${colName(columns.length - 1)}${rows.length + 1}`;
   const head = columns.map((c, i) => `<c r="${colName(i)}1" t="inlineStr" s="${STYLE.head}"><is><t>${esc(c.head)}</t></is></c>`).join("");
   const body = rows.map((r, y) => `<row r="${y + 2}">${columns.map((c, x) => cell(`${colName(x)}${y + 2}`, r[x] ?? null, c.kind)).join("")}</row>`).join("");
+  const lists = columns.flatMap((c, i) =>
+    c.list ? [`<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="${colName(i)}2:${colName(i)}5000"><formula1>"${esc(c.list.join(","))}"</formula1></dataValidation>`] : [],
+  );
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
 <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
 <sheetFormatPr defaultRowHeight="15"/>
 <cols>${columns.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.width}" customWidth="1"/>`).join("")}</cols>
 <sheetData><row r="1" ht="30" customHeight="1">${head}</row>${body}</sheetData>
-<autoFilter ref="A1:${last}"/>
+<autoFilter ref="A1:${last}"/>${lists.length ? `<dataValidations count="${lists.length}">${lists.join("")}</dataValidations>` : ""}
 </worksheet>`;
 }
 
@@ -80,8 +83,65 @@ export function toXlsx(sheet: string, columns: XlsxColumn[], rows: XlsxCell[][])
   ]);
 }
 
+// The first sheet of an .xlsx filled in Excel or Google Sheets (the client import, 17.12.2026): rows of cell text, an empty
+// cell as "". Text sits in sharedStrings or inline; a number comes as plain digits even when Excel wrote 7.70E10
+export function readXlsx(buf: Buffer): string[][] {
+  const files = unzip(buf);
+  const xml = (name: string) => files.get(name) ?? "";
+  const rid = attr(/<sheet\b[^>]*>/.exec(xml("xl/workbook.xml"))?.[0] ?? "", "r:id");
+  const rel = xml("xl/_rels/workbook.xml.rels").match(/<Relationship\b[^>]*>/g)?.find((t) => attr(t, "Id") === rid);
+  const target = rel ? attr(rel, "Target") : "worksheets/sheet1.xml";
+  const strings = [...xml("xl/sharedStrings.xml").matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => textOf(m[1]));
+  const sheet = xml(target.startsWith("/") ? target.slice(1) : `xl/${target}`);
+  return [...sheet.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)].map(([, row = ""]) => {
+    const out: string[] = [];
+    for (const [, attrs, inner = ""] of row.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const ref = /^[A-Z]+/.exec(attr(attrs, "r"))?.[0];
+      const at = ref ? [...ref].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1 : out.length;
+      const t = attr(attrs, "t");
+      const v = unesc(/<v>([\s\S]*?)<\/v>/.exec(inner)?.[1] ?? "");
+      out[at] = t === "s" ? (strings[+v] ?? "") : t === "inlineStr" ? textOf(inner) : (t === "" || t === "n") && v ? String(Number(v)) : v;
+    }
+    return Array.from(out, (x) => x ?? "");
+  });
+}
+
+const attr = (tag: string, name: string) => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(tag)?.[1] ?? "";
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+const unesc = (s: string) =>
+  s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (m, hex, dec, n) => (hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(+dec) : (ENTITIES[n] ?? m)));
+// a cell's text: its <t> runs, without the phonetic hints (<rPh>) Excel keeps for East Asian text
+const textOf = (x: string) => unesc([...x.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((m) => m[1]).join(""));
+
+// The files of a zip by name, read through its central directory (stored or deflated, as Excel and Google write them)
+export function unzip(buf: Buffer) {
+  const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (end < 0) throw new Error("not a zip");
+  const files = new Map<string, string>();
+  let p = buf.readUInt32LE(end + 16);
+  for (let i = 0; i < buf.readUInt16LE(end + 10); i++) {
+    const [method, crc, size, nameLen, extra, comment, at] = [
+      buf.readUInt16LE(p + 10),
+      buf.readUInt32LE(p + 16),
+      buf.readUInt32LE(p + 20),
+      buf.readUInt16LE(p + 28),
+      buf.readUInt16LE(p + 30),
+      buf.readUInt16LE(p + 32),
+      buf.readUInt32LE(p + 42),
+    ];
+    const name = buf.subarray(p + 46, p + 46 + nameLen).toString("utf8");
+    const start = at + 30 + buf.readUInt16LE(at + 26) + buf.readUInt16LE(at + 28);
+    const raw = buf.subarray(start, start + size);
+    const data = method === 0 ? raw : zlib.inflateRawSync(raw);
+    if (zlib.crc32(data) !== crc) throw new Error(`${name}: CRC mismatch`);
+    files.set(name, data.toString("utf8"));
+    p += 46 + nameLen + extra + comment;
+  }
+  return files;
+}
+
 // A plain zip (deflate, UTF-8 names): local headers with the data, then the central directory
-function zip(files: [string, string][]) {
+export function zip(files: [string, string][]) {
   const parts: Buffer[] = [];
   const central: Buffer[] = [];
   let offset = 0;

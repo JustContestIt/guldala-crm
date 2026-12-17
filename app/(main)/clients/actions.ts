@@ -6,7 +6,8 @@ import { redirect } from "next/navigation";
 import { requireOwner } from "@/lib/auth";
 import { oneOf, str, type FormState } from "@/lib/form";
 import { runBroadcast, startBroadcast, stopBroadcast } from "@/services/broadcast";
-import { CLIENT_TYPES, createClient, deleteClient, importClients, type ClientType } from "@/services/clients";
+import { readXlsx } from "@/lib/xlsx";
+import { CLIENT_TYPES, createClient, deleteClient, importClients, textTable, type ClientType } from "@/services/clients";
 import { logged } from "@/services/journal";
 
 const IDS = /^[0-9a-f-]{36}$/i;
@@ -33,15 +34,34 @@ export const deleteClientAction = logged("Удалить клиента", async 
   redirect("/clients");
 });
 
-// A pasted list or a .csv / .txt file; both at once are joined
+// A pasted list and / or a file: .xlsx (the template or any sheet), .csv / .txt in UTF-8 or Excel's Windows-1251
 export const importClientsAction = logged("Импорт клиентов", async (_: FormState, fd: FormData): Promise<FormState> => {
   await requireOwner();
+  const table = textTable(str(fd, "text", 500_000));
   const file = fd.get("file");
-  const fromFile = file instanceof File && file.size ? (await file.text()).slice(0, 500_000) : "";
-  const r = await importClients([str(fd, "text", 500_000), fromFile].filter(Boolean).join("\n"));
+  if (file instanceof File && file.size) {
+    const buf = Buffer.from(await file.arrayBuffer());
+    if (/\.xls$/i.test(file.name)) return { error: "Старый формат .xls: откройте файл в Excel и сохраните как «Книга Excel (.xlsx)»" };
+    if (/\.xlsx$/i.test(file.name)) {
+      try {
+        table.push(...readXlsx(buf));
+      } catch {
+        return { error: "Не получилось прочитать файл .xlsx: сохраните его заново в Excel и загрузите ещё раз" };
+      }
+    } else {
+      let text: string;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+      } catch {
+        text = new TextDecoder("windows-1251").decode(buf); // «CSV (разделители — запятые)» from a Russian Excel
+      }
+      table.push(...textTable(text.slice(0, 500_000)));
+    }
+  }
+  const r = await importClients(table);
   if (!r.ok) return { error: r.error };
   refresh();
-  return { ok: `Добавлено ${r.added}, дополнено ${r.updated}, уже были ${r.same}${r.skipped ? `, строк без телефона ${r.skipped}` : ""}` };
+  return { ok: `Добавлено ${r.added}, дополнено ${r.updated}, уже были ${r.same}${r.skipped ? `, строк без телефона ${r.skipped}` : ""}${r.columns ? `. ${r.columns}` : ""}` };
 });
 
 export const broadcastAction = logged("Рассылка", async (_: FormState, fd: FormData): Promise<FormState> => {

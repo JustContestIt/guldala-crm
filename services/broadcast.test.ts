@@ -24,22 +24,56 @@ describe.skipIf(!enabled)("client base and broadcasts", async () => {
       { phone: "+77010000002", name: "", source: "inbound_message" },
     ]);
     const text = [
-      "Телефон;Имя;Магазин", // header
+      "Клиенты", // a title
       "+7 701 000 00 01; Другое имя; Другой магазин",
       "87010000002\tЕрлан\tРоза",
       "Дана +7 (701) 000-00-03",
       "8 701 000 00 04, , Тюльпан",
       "без телефона",
     ].join("\n");
-    expect(await cl.importClients(text)).toEqual({ ok: true, added: 2, updated: 1, same: 1, skipped: 2 });
+    expect(await cl.importClients(cl.textTable(text))).toEqual({ ok: true, added: 2, updated: 1, same: 1, skipped: 2, columns: "" });
     const rows = await db.select().from(s.clients).orderBy(asc(s.clients.phone));
-    expect(rows.map((r) => [r.phone, r.name, r.company, r.source])).toEqual([
-      ["+77010000001", "Айгуль", "Цветы на Абая", "order"],
-      ["+77010000002", "Ерлан", "Роза", "inbound_message"],
-      ["+77010000003", "Дана", null, "import"],
-      ["+77010000004", "", "Тюльпан", "import"], // an empty name cell keeps the shop in its column
+    expect(rows.map((r) => [r.phone, r.name, r.company, r.source, r.clientType])).toEqual([
+      ["+77010000001", "Айгуль", "Цветы на Абая", "order", "flower_shop"],
+      ["+77010000002", "Ерлан", "Роза", "inbound_message", "flower_shop"],
+      ["+77010000003", "Дана", null, "import", "new"],
+      ["+77010000004", "", "Тюльпан", "import", "new"], // an empty name cell keeps the shop in its column
     ]);
-    expect(await cl.importClients("просто текст")).toMatchObject({ ok: false });
+    expect(await cl.importClients(cl.textTable("просто текст"))).toMatchObject({ ok: false });
+  });
+
+  it("imports a sheet by its header row: 1C's «Контрагенты» list and the template, a known «Новый» client gets the type", async () => {
+    await db.insert(s.clients).values({ phone: "+77071150155", name: "Жандос", clientType: "new", notes: "писал в WhatsApp", source: "inbound_message" });
+    // as in Алиям's list: the phone under «БИН/ИИН», «Телефон» empty, «Физ. лицо» is no CRM type
+    const onec = [
+      ["Контрагенты"],
+      [],
+      ["№", "ФИО", "Тип", "БИН/ИИН", "Телефон", "Адрес"],
+      ["Клиент", "", "", "", "", ""],
+      ["1", "Юлия 2010", "Физ. лицо", "87764944045", "", ""],
+      ["2", "Жандос", "Физ. лицо", "+77071150155", "", ""],
+      ["22", "Катя Преорчук", "Физ. лицо", "123456789456", "", ""], // an ИИН, no phone
+    ];
+    expect(await cl.importClients(onec)).toEqual({
+      ok: true,
+      added: 1,
+      updated: 0,
+      same: 1,
+      skipped: 3,
+      columns: "Колонки: ФИО → Имя, Тип, Телефон; не взяли: №, БИН/ИИН, Адрес",
+    });
+    const template = [
+      ["Телефон", "Имя", "Магазин / компания", "Тип", "Email", "Заметки"],
+      ["+7 707 115 01 55", "Другое имя", "Цветы Жандоса", "цветочный магазин", "Zh@Mail.kz", "берёт к 8 марта"],
+      ["77010000005", "Ерлан", "", "Посредник", "не почта", ""],
+    ];
+    expect(await cl.importClients(template)).toMatchObject({ ok: true, added: 1, updated: 1, same: 0, skipped: 0 });
+    const rows = await db.select().from(s.clients).orderBy(asc(s.clients.phone));
+    expect(rows.map((r) => [r.phone, r.name, r.company, r.clientType, r.email, r.notes])).toEqual([
+      ["+77010000005", "Ерлан", null, "reseller", null, ""],
+      ["+77071150155", "Жандос", "Цветы Жандоса", "flower_shop", "zh@mail.kz", "писал в WhatsApp"], // only the empty fields and the type
+      ["+77764944045", "Юлия 2010", null, "new", null, ""],
+    ]);
   });
 
   it("adds a client by hand once per phone", async () => {
