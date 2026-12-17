@@ -245,7 +245,8 @@ describe("orderProblems", () => {
   it("checks % step and range", () => {
     expect(orderProblems({ ...base, pct: 50 })).toEqual([]);
     expect(orderProblems({ ...base, pct: 45 })).toHaveLength(1);
-    expect(orderProblems({ ...base, pct: 30 })).toHaveLength(1);
+    expect(orderProblems({ ...base, pct: 20 })).toEqual([]); // the site's smallest since 17.12.2026
+    expect(orderProblems({ ...base, pct: 10 })).toHaveLength(1);
     expect(orderProblems({ ...base, pct: 110 })).toHaveLength(1);
   });
 
