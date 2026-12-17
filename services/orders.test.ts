@@ -161,12 +161,12 @@ describe.skipIf(!enabled)("orders service", async () => {
     expect(await o.orderStatus(id)).toBe("prepaid"); // no hold to run out
   });
 
-  it("white only with other colours, at most 10 % of a client's order; the manager may book more (call 14.12.2026)", async () => {
-    const over = await o.createOrder({ ...base, createdBy: "client", lines: [{ productId: white, qtyPacks: 1 }, { productId: pink, qtyPacks: 4 }] }, null);
-    expect(over).toEqual({ ok: false, error: "Белые — только вместе с другими цветами, не больше 10 % от всех цветов: сейчас 30 из 150 шт." });
-    const alone = await o.createOrder({ ...base, phone: "+77770000004", createdBy: "client", lines: [{ productId: white, qtyPacks: 5 }] }, null);
-    expect(alone).toEqual({ ok: false, error: "Белые — только вместе с другими цветами, не больше 10 % от всех цветов: сейчас 150 из 150 шт." });
-    ok(await o.createOrder({ ...base, phone: "+77770000003", createdBy: "client", lines: [{ productId: white, qtyPacks: 1 }, { productId: pink, qtyPacks: 9 }] }, null));
+  it("white only with other colours, 1 pack per 7 packs of a client's order; the manager may book more (client 17.12.2026)", async () => {
+    const over = await o.createOrder({ ...base, createdBy: "client", lines: [{ productId: white, qtyPacks: 1 }, { productId: pink, qtyPacks: 5 }] }, null);
+    expect(over).toEqual({ ok: false, error: "Белые — только вместе с другими цветами: 1 пачка белых на каждые 7 пачек заказа. Сейчас белых 1 пач. из 6, можно 0." });
+    const alone = await o.createOrder({ ...base, phone: "+77770000004", createdBy: "client", lines: [{ productId: white, qtyPacks: 7 }] }, null);
+    expect(alone).toEqual({ ok: false, error: "Белые — только вместе с другими цветами: 1 пачка белых на каждые 7 пачек заказа. Сейчас белых 7 пач. из 7, можно 1." });
+    ok(await o.createOrder({ ...base, phone: "+77770000003", createdBy: "client", lines: [{ productId: white, qtyPacks: 1 }, { productId: pink, qtyPacks: 6 }] }, null)); // 7 packs: 1 white
     ok(await o.createOrder({ ...base, lines: [{ productId: white, qtyPacks: 4 }] }, actor));
   });
 

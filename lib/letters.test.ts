@@ -30,37 +30,34 @@ const order: LetterOrder = {
   pickupTime: "10:00:00",
   pickupMethod: "self_pickup",
   pickupHours: "08:00–20:00",
-  options: [
-    { pct: 40, total: 180_000, prepayment: 72_000 },
-    { pct: 100, total: 165_000, prepayment: 165_000 },
-  ],
   url: "https://guldala.tulpan.org/o/abc",
 };
 
 describe("confirmationLetter", () => {
-  it("a booking lists every prepayment at the held prices and the hold deadline", () => {
+  it("a booking names the client's own prepayment, the rest and the hold deadline (client 17.12.2026)", () => {
     const { subject, text } = letter(order);
     expect(subject).toBe("Заказ T-2027-0042: бронь до 14.11.2026 18:00");
     expect(text).toContain("Здравствуйте, Айгуль!");
-    expect(text).toContain("Цены по сетке на 11.11.2026 держим до этого срока:");
-    expect(text).toContain("— предоплата 100 %: внести 165 000 ₸, заказ 165 000 ₸");
-    expect(text).toContain("Итого: 180 000 ₸ при предоплате 40 %");
+    expect(text).toContain("Цены по сетке на 11.11.2026 держим до этого срока.");
+    expect(text).toContain("внесите предоплату 40 % — 72 000 ₸");
+    expect(text).toContain("Итого: 180 000 ₸\nПредоплата 40 %: 72 000 ₸, остаток 108 000 ₸ при получении");
+    expect(letter({ ...order, balanceDue: "2027-02-15" }).text).toContain("остаток 108 000 ₸ до 15.02.2027");
     expect(text).toContain("Выдача 05.03.2027 10:00, самовывоз");
     expect(text).toContain("https://guldala.tulpan.org/o/abc");
     expect(text).not.toContain("Скидка");
     expect(text).not.toMatch(/\n\n\n/);
   });
 
-  it("a booking with an awaited Kaspi invoice says what is awaited instead of the options", () => {
+  it("a booking with an awaited Kaspi invoice says what is awaited instead of «внесите предоплату»", () => {
     const { subject, text } = letter({ ...order, invoice: 72_000 });
     expect(subject).toBe("Заказ T-2027-0042: бронь, ожидаем оплату");
     expect(text).toContain("Ожидаем оплату счёта Kaspi на 72 000 ₸");
-    expect(text).not.toContain("— предоплата 40 %");
+    expect(text).not.toContain("внесите предоплату");
     expect(text).toContain("Итого: 180 000 ₸\n");
   });
 
-  it("a request from the site: «заявка получена», no options yet (review 12.11.2026, П2)", () => {
-    const { subject, text } = letter({ ...order, status: "new", holdUntil: null, options: [] });
+  it("a request from the site: «заявка получена» (review 12.11.2026, П2)", () => {
+    const { subject, text } = letter({ ...order, status: "new", holdUntil: null });
     expect(subject).toBe("Заказ T-2027-0042: заявка получена");
     expect(text).toContain("Мы получили вашу заявку на заказ T-2027-0042");
     expect(text).toContain("Проверим наличие и подтвердим бронь в WhatsApp на номер +7 701 888 44 46");

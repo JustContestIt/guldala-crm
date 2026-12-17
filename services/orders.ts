@@ -168,26 +168,6 @@ const priceDay = (o: Order, lineCreated: Date) => {
   return own > lock ? own : lock;
 };
 
-// What the order costs at every prepayment % by each line's price day: a booking's choices on the site's order page
-// and in the letter (review 09.11.2026, С9, К23). A % with no price in the grid is left out.
-export async function totalsByPct({ order: o, items }: Pick<OrderCardData, "order" | "items">, pcts: number[]) {
-  if (o.bouquets !== null) return pcts.map((pct) => ({ pct, total: o.total, prepayment: prepaymentAmount(o.total, pct) })); // an agreed price
-  const rules = await seasonRules(o.seasonId);
-  const settings = (await getSeason(o.seasonId))!.settings;
-  const stems = stemsOf(items);
-  return pcts.flatMap((pct) => {
-    let subtotal = 0;
-    for (const it of items) {
-      const day = priceDay(o, it.createdAt);
-      const rule = findRule(rules, day, stems);
-      if (!rule) return [];
-      subtotal += it.qtyStems * discounted(stemPrice(rule, it.tulipType as TulipType, doublePrice(settings)), prepayDiscountPct(settings, pct, day, o.pickupDate));
-    }
-    const total = subtotal - Math.min(o.discountAmount, subtotal) + o.storageFee;
-    return [{ pct, total, prepayment: prepaymentAmount(total, pct) }];
-  });
-}
-
 // Brings the lines to the grid of their price day and the band the whole order reaches; a prepaid order keeps what it was paid at
 async function reprice(tx: Db, o: Order, actor: Actor | null) {
   if (!["new", "confirmed", "expired"].includes(o.status) || o.bouquets !== null) return o; // bouquets: the agreed price, no grid

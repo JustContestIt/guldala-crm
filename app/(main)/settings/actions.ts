@@ -50,7 +50,7 @@ export const updateSeasonAction = logged("Настройки сезона", asyn
     price_lock_on: oneOf(fd, "price_lock_on", ["prepaid", "confirmed"], "confirmed"),
     client_notifications: oneOf(fd, "client_notifications", ["manual", "auto"], "manual"),
     stock_many_above_stems: int(fd, "stock_many_above_stems"),
-    white_max_pct: int(fd, "white_max_pct"),
+    white_every_packs: int(fd, "white_every_packs"),
     balance_due_date: day(fd, "balance_due_date") ?? "",
     storage_fee_per_day: 0, // the fridge is gone (review 09.11.2026, С2): nobody can ask for it, a saved season charges nothing
   };

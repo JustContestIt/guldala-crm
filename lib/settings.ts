@@ -20,7 +20,7 @@ export type SeasonSettings = {
   full_prepay_min_days: number; // …made at least this many days before pickup
   negotiable_from_stems: number; // from this many flowers in an order the price is agreed by hand, 0 = never (Tatiana 27.11.2026)
   double_price_per_stem: number; // a double (peony-like) tulip costs this at any order size, 0 = by the grid like a classic (Алиям 09.12.2026)
-  white_max_pct: number; // white flowers make at most this % of an order's flowers, 0 = no limit (call 14.12.2026; was a count, Алиям 08.12.2026)
+  white_every_packs: number; // one pack of white per this many packs of the order, 0 = no limit (client 17.12.2026; was 10 % of the flowers, call 14.12.2026)
   balance_due_date: string; // YYYY-MM-DD: the rest after the prepayment is paid by this day, «до 15 февраля, не позже» (call 14.12.2026); "" = at pickup
 };
 
@@ -29,7 +29,7 @@ export const DEFAULT_SETTINGS: SeasonSettings = {
   min_order_stems: 140, // 7 packs of 20, the smallest band of the grid (was «от 150 шт», Tatiana 27.11.2026; Nikita 10.12.2026)
   min_order_scope: "total",
   hold_days: 3,
-  prepayment_min_pct: 40,
+  prepayment_min_pct: 20, // the client picks 20…100 % at checkout (client 17.12.2026)
   prepayment_max_pct: 100,
   prepayment_step: 10,
   pickup_hours: "08:00–18:00",
@@ -45,7 +45,7 @@ export const DEFAULT_SETTINGS: SeasonSettings = {
   full_prepay_min_days: 30,
   negotiable_from_stems: 50_000,
   double_price_per_stem: 0,
-  white_max_pct: 10,
+  white_every_packs: 7, // 7 packs = 140 flowers take 1 pack of white
   balance_due_date: "",
 };
 
@@ -59,17 +59,19 @@ export const prepayDiscountTerms = (s: SeasonSettings) => ({
 export const negotiableFrom = (s: SeasonSettings) => s.negotiable_from_stems ?? DEFAULT_SETTINGS.negotiable_from_stems;
 // A season saved before 09.12.2026 has neither key: doubles by the grid, no limit on white
 export const doublePrice = (s: SeasonSettings) => s.double_price_per_stem ?? 0;
-// a season saved before 14.12.2026 has neither key: 10 % white, the rest at pickup
-export const whiteMaxPct = (s: SeasonSettings) => s.white_max_pct ?? DEFAULT_SETTINGS.white_max_pct;
+// a season saved before 17.12.2026 has no such key: 1 white pack per 7; before 14.12.2026 no balance day either: the rest at pickup
+export const whiteEvery = (s: SeasonSettings) => s.white_every_packs ?? DEFAULT_SETTINGS.white_every_packs;
 export const balanceDue = (s: SeasonSettings) => s.balance_due_date || null;
-// white stems over the season's share of the order's stems → what to say, else null
-export function whiteOver(lines: { color: string | null; qtyPacks: number; packSize: number }[], s: SeasonSettings) {
-  const pct = whiteMaxPct(s);
-  const stems = (ls: typeof lines) => ls.reduce((a, l) => a + l.qtyPacks * l.packSize, 0);
-  const white = stems(lines.filter((l) => l.color === "white"));
-  const total = stems(lines);
-  // whites only together with other colours (Nikita 14.12.2026): a whites-only order is 100 % and always over
-  return pct > 0 && white * 100 > total * pct ? `Белые — только вместе с другими цветами, не больше ${pct} % от всех цветов: сейчас ${white} из ${total} шт.` : null;
+// white packs over one per `every` packs of the whole order, whites counted in it (client 17.12.2026) → what to say, else null.
+// Whites only together with other colours (Nikita 14.12.2026): a whites-only order is always over
+export function whiteOver(lines: { color: string | null; qtyPacks: number }[], s: SeasonSettings) {
+  const every = whiteEvery(s);
+  const packs = (ls: typeof lines) => ls.reduce((a, l) => a + l.qtyPacks, 0);
+  const white = packs(lines.filter((l) => l.color === "white"));
+  const max = Math.floor(packs(lines) / every);
+  return every > 0 && white > max
+    ? `Белые — только вместе с другими цветами: 1 пачка белых на каждые ${every} пачек заказа. Сейчас белых ${white} пач. из ${packs(lines)}, можно ${max}.`
+    : null;
 }
 
 // "08:00–18:00" → ["08:00", "18:00"]; null if it isn't a range

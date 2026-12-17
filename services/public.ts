@@ -6,16 +6,15 @@ import { clients, conversations, orderItems, orders } from "@/db/schema";
 import { callbackUrl, paymentProvider } from "@/integrations/payments";
 import { availableStems, dueOnline, type TulipType } from "@/lib/calc";
 import { almatyDay, dm, hhmm, normalizePhone, tenge } from "@/lib/format";
-import { balanceDue, DEFAULT_SETTINGS, doublePrice, negotiableFrom, prepayDiscountTerms, whiteMaxPct } from "@/lib/settings";
+import { balanceDue, DEFAULT_SETTINGS, doublePrice, negotiableFrom, pctOptions, prepayDiscountTerms, whiteEvery } from "@/lib/settings";
 import { inTurn } from "@/lib/inturn";
 import { varietyNames } from "@/lib/slug";
 import { orderText } from "@/lib/templates";
 import { currentSeason, seasonRules, stockInput, tulips } from "./catalog";
 import { orderPlaced } from "./notify";
 import { sendMessage, whatsappConversation } from "./messages";
-import { createOrder, openOnlinePayment, orderCard, orderView, totalsByPct, type Channel, type OrderCardData } from "./orders";
+import { createOrder, openOnlinePayment, orderCard, orderView, type Channel, type OrderCardData } from "./orders";
 
-export const SITE_PCTS = [40, 60, 80, 100]; // the site and the assistant offer these prepayments
 const DAY = 86_400_000;
 const PHONE_ERROR = "Телефон: казахстанский номер, +7 и 10 цифр";
 
@@ -43,7 +42,8 @@ export async function seasonCurrent() {
       discount: { pct: off.pct, minDays: off.days }, // 100 % prepayment at least minDays before pickup: pct off (Ц2)
       negotiableFrom: negotiableFrom(s), // from this many flowers the price is agreed with Tatiana, 0 = never (27.11.2026)
       doublePrice: doublePrice(s), // a double costs this at any order size; 0 = by priceGrid like a classic (09.12.2026)
-      whiteMaxPct: whiteMaxPct(s), // white is at most this % of an order's flowers, 0 = no limit (call 14.12.2026)
+      whiteEvery: whiteEvery(s), // one pack of white per this many packs of the order, 0 = no limit (client 17.12.2026)
+      prepayments: pctOptions(s).filter((p) => p > 0), // the % the client picks at checkout, 20…100 (client 17.12.2026); 0 is the manager's
       balanceDue: balanceDue(s), // YYYY-MM-DD the rest is paid by, null = at pickup (call 14.12.2026)
       stockManyAbove: manyAbove, // «Ограниченное количество» tells «меньше N шт» on a tap, never the exact number (Nikita 15.12.2026)
       onlinePay: !!paymentProvider(), // «pay now» = a card on the order page, not a Kaspi invoice (spec §20)
@@ -223,8 +223,6 @@ export async function orderByToken(token: string) {
     prepaymentDue: m.prepaymentDue,
     invoice: invoice ? { provider: invoice.method === "online" ? ("online" as const) : ("kaspi" as const), amount: invoice.amount, expiresAt: null } : null,
     payOnline: view.payUrl ? dueOnline(o.status, m) : 0, // the card button's sum (spec §20); 0 = no button
-    // a booking waiting for the client's prepayment: what it costs at every % by the held prices (С9)
-    options: o.status === "confirmed" && !invoice ? await totalsByPct(card, SITE_PCTS) : [],
     pickup: { date: o.pickupDate, slot: hhmm(o.pickupTime), method: o.pickupMethod === "delivery" ? "delivery" : "self", storage: o.storageRequested },
     events: events
       .map(({ e }) => ({ at: e.createdAt.toISOString(), type: eventType(e) }))

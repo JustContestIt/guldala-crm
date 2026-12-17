@@ -11,9 +11,8 @@ import { almatyDay } from "@/lib/format";
 import { confirmationLetter, LETTER_STATUSES } from "@/lib/letters";
 import { orderText, type OrderTemplate } from "@/lib/templates";
 import { sendMessage } from "./messages";
-import { expireHolds, orderCard, orderView, totalsByPct, type Actor } from "./orders";
+import { expireHolds, orderCard, orderView, type Actor } from "./orders";
 import { letterPdf } from "./pdf";
-import { SITE_PCTS } from "./public";
 
 // The letter for the order as it stands, or why there is none; the PDF of the order card is the same text
 export async function confirmationOf(orderId: string) {
@@ -25,7 +24,6 @@ export async function confirmationOf(orderId: string) {
     ...orderView(card),
     name: client.name,
     status: o.status,
-    options: o.status === "confirmed" ? await totalsByPct(card, SITE_PCTS) : [],
     url: `${process.env.SITE_URL ?? ""}/o/${o.publicToken}`,
   });
   return { ok: true as const, card, letter, filename: `Guldala-${o.number}.pdf` };

@@ -74,7 +74,7 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
     expect(row.status).toBe("confirmed");
     const [pay] = await db.select().from(s.payments).where(eq(s.payments.orderId, row.id));
     expect(pay).toMatchObject({ status: "pending", method: "kaspi_invoice", amount: 9_600 });
-    expect((await pub.orderByToken(row.publicToken))!).toMatchObject({ invoice: { amount: 9_600 }, options: [] });
+    expect((await pub.orderByToken(row.publicToken))!).toMatchObject({ invoice: { amount: 9_600 } });
     expect((await mails(row.id)).map((e) => [e.type, e.payload.to, e.payload.provider])).toEqual([["message_sent", "shop@mail.kz", "fake"]]);
 
     const paid = await o.markInvoicePaid(pay.id, actor);
@@ -83,7 +83,7 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
     expect(await mails(row.id)).toHaveLength(2);
   });
 
-  it("a booking without prepayment: the request gets a letter, the confirmed booking another, with the order at every %", async () => {
+  it("a booking without prepayment: the request gets a letter, the confirmed booking another, with the client's own %", async () => {
     const row = await placed(await site(false));
     expect(row.status).toBe("new");
     expect(await mails(row.id)).toHaveLength(1);
@@ -91,13 +91,7 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
     expect((await o.confirmOrder(row.id, actor)).ok).toBe(true);
     expect(await mails(row.id)).toHaveLength(2);
     const page = (await pub.orderByToken(row.publicToken))!;
-    expect(page.invoice).toBeNull();
-    expect(page.options).toEqual([
-      { pct: 40, total: 24_000, prepayment: 9_600 },
-      { pct: 60, total: 24_000, prepayment: 14_400 },
-      { pct: 80, total: 24_000, prepayment: 19_200 },
-      { pct: 100, total: 24_000, prepayment: 24_000 }, // no 100 % discount by default since 03.12.2026
-    ]);
+    expect(page).toMatchObject({ invoice: null, prepaymentPct: 40, total: 24_000, prepaymentDue: 9_600 });
   });
 
   it("the manager's invoice (10.12.2026): WhatsApp after the request, the confirmed booking, the invoice issued and the money in", async () => {

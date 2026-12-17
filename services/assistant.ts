@@ -15,7 +15,7 @@ import { addDays, almatyDay, dm, dmhm, dmyhm, numbered, prettyPhone, tenge } fro
 import { num, obj, str } from "@/lib/json";
 import { balanceOf, dueOf } from "@/lib/board";
 import { computeQuote, type ProductOpt } from "@/lib/quote";
-import { balanceDue, doublePrice, negotiableFrom, prepayDiscountTerms, whiteMaxPct } from "@/lib/settings";
+import { balanceDue, doublePrice, negotiableFrom, prepayDiscountTerms, whiteEvery } from "@/lib/settings";
 import { STATUS_LABEL } from "@/lib/status";
 import { BOT_GREETING, BOT_GREETING_KZ } from "@/lib/templates";
 import { currentSeason, productOpts, seasonRules, tulips, type Season } from "./catalog";
@@ -352,7 +352,7 @@ async function instructions(season: Season) {
     `- Предоплата — от ${s.prepayment_min_pct} до ${s.prepayment_max_pct} %, шаг ${s.prepayment_step} %.`,
     `- Без предоплаты бронь держится ${s.hold_days} дн. Цена фиксируется ${s.price_lock_on === "prepaid" ? "при предоплате" : "при подтверждении брони"}.`,
     `- Каждый заказ менеджер проверяет и подтверждает сам; до подтверждения товар не отложен.`,
-    `- Цена за штуку одна при любой предоплате. ${doublePrice(s) ? `Пионовидные стоят ${doublePrice(s)} ₸ за штуку при любом объёме. Цена классических` : "Цена классических и пионовидных одна и"} зависит от размера всего заказа, классические и пионовидные считаются вместе: чем больше штук, тем ниже (сетка — stock_and_prices).${whiteMaxPct(s) ? ` Белые — только вместе с другими цветами: не больше ${whiteMaxPct(s)} % от всех цветов заказа, одни белые не продаём.` : ""}${negotiableFrom(s) ? ` От ${negotiableFrom(s)} шт цена договорная — это решает менеджер (handoff).` : ""}${prepayDiscountTerms(s).pct ? ` За 100 % предоплату не позже чем за ${prepayDiscountTerms(s).days} дн. до вывоза — скидка ${prepayDiscountTerms(s).pct} %.` : ""} Это важнее базы знаний.`,
+    `- Цена за штуку одна при любой предоплате. ${doublePrice(s) ? `Пионовидные стоят ${doublePrice(s)} ₸ за штуку при любом объёме. Цена классических` : "Цена классических и пионовидных одна и"} зависит от размера всего заказа, классические и пионовидные считаются вместе: чем больше штук, тем ниже (сетка — stock_and_prices).${whiteEvery(s) ? ` Белые — только вместе с другими цветами: 1 пачка белых на каждые ${whiteEvery(s)} пачек заказа (${whiteEvery(s) * s.pack_size} шт), одни белые не продаём.` : ""}${negotiableFrom(s) ? ` От ${negotiableFrom(s)} шт цена договорная — это решает менеджер (handoff).` : ""}${prepayDiscountTerms(s).pct ? ` За 100 % предоплату не позже чем за ${prepayDiscountTerms(s).days} дн. до вывоза — скидка ${prepayDiscountTerms(s).pct} %.` : ""} Это важнее базы знаний.`,
     ...(balanceDue(s) ? [`- Остаток после предоплаты — до ${dm(balanceDue(s)!)}, не позже.`] : []),
     `- Пик — ${season.peakDate}. Выдача с ${season.pickupFrom} по ${season.pickupTo}, ${s.pickup_hours}${s.peak_hours_from ? `; с ${s.peak_hours_from} — ${s.pickup_hours_peak}` : ""}.`,
   ];

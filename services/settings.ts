@@ -34,7 +34,7 @@ function seasonProblem(f: SeasonFields, s: SeasonSettings) {
   const ints = [s.pack_size, s.min_order_stems, s.hold_days, s.prepayment_min_pct, s.prepayment_max_pct, s.prepayment_step, s.stock_many_above_stems];
   if (ints.some((n) => !Number.isInteger(n) || n < 1)) return "Числовые параметры — целые числа больше нуля";
   if (!Number.isInteger(s.storage_fee_per_day) || s.storage_fee_per_day < 0) return "Холодильник — целое число тенге в сутки, 0 — бесплатно";
-  if (!Number.isInteger(s.white_max_pct) || s.white_max_pct < 0 || s.white_max_pct > 100) return "Белые — целый процент от 0 до 100, 0 — без лимита";
+  if (!Number.isInteger(s.white_every_packs) || s.white_every_packs < 0) return "Белые: 1 пачка на каждые N пачек — целое число, 0 — без лимита";
   if (s.balance_due_date && !/^\d{4}-\d{2}-\d{2}$/.test(s.balance_due_date)) return "Срок второй оплаты — дата";
   if (s.prepayment_min_pct > s.prepayment_max_pct || s.prepayment_max_pct > 100) return "Предоплата: от ≤ до ≤ 100";
   if ((s.prepayment_max_pct - s.prepayment_min_pct) % s.prepayment_step) return "Шаг предоплаты должен укладываться между «от» и «до»";

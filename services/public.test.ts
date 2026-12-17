@@ -122,16 +122,16 @@ describe.skipIf(!enabled)("public API", async () => {
     expect(sixth.status).toBe(429);
   });
 
-  it("serves the order by its token with items and the story so far", async () => {
-    const { token } = await (await post(order([{ productId: pink, packs: 4 }]), "10.0.0.4")).json();
+  it("serves the order by its token with items, the client's own prepayment and the story so far", async () => {
+    const { token } = await (await post(order([{ productId: pink, packs: 4 }], undefined, { prepaymentPct: 20 }), "10.0.0.4")).json(); // 20 % from the site (client 17.12.2026)
     const o = (await pub.orderByToken(token))!;
     expect(o).toMatchObject({
       orderNumber: expect.stringMatching(/^\d{4}-\d{4}$/),
       status: "new",
-      prepaymentPct: 40,
+      prepaymentPct: 20,
       total: 24_000,
       paid: 0,
-      prepaymentDue: 9_600,
+      prepaymentDue: 4_800,
       invoice: null,
       pickup: { date: "2027-03-06", slot: "08:00", method: "self", storage: false },
     });
@@ -176,10 +176,10 @@ describe.skipIf(!enabled)("public API", async () => {
     expect(c2.catalog).toEqual([{ number: 9, name: expect.any(String), color: "red", type: "classic", varieties: ["Strong Love", "Royal Virgin"] }]);
   });
 
-  it("a double at the season's own price, white at most 10 % of a client's order (call 14.12.2026)", async () => {
+  it("a double at the season's own price, 1 white pack per 7 of a client's order (client 17.12.2026)", async () => {
     await db
       .update(s.seasons)
-      .set({ settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, double_price_per_stem: 450, white_max_pct: 10 } })
+      .set({ settings: { ...DEFAULT_SETTINGS, min_order_stems: 120, double_price_per_stem: 450, white_every_packs: 7 } })
       .where(eq(s.seasons.id, seasonId));
     const ps = await db
       .insert(s.products)
@@ -192,13 +192,13 @@ describe.skipIf(!enabled)("public API", async () => {
     await db.insert(s.stockPlans).values(ps.map((p) => ({ seasonId, productId: p.id, plannedStems: 3000 })));
 
     const c = (await pub.seasonCurrent())!;
-    expect(c.season).toMatchObject({ doublePrice: 450, whiteMaxPct: 10, stockManyAbove: 2000 });
+    expect(c.season).toMatchObject({ doublePrice: 450, whiteEvery: 7, stockManyAbove: 2000, prepayments: [20, 30, 40, 50, 60, 70, 80, 90, 100] });
     expect(c.stock.find((x) => x.productId === white)).toMatchObject({ maxPacks: 100 }); // 3 000 stems of 30: no cap on white any more
 
     const over = await post(order([{ productId: white, packs: 2 }, { productId: dbl, packs: 9 }], "+77015550909"), "10.0.9.9"); // its own phone and address: the hourly limit
     expect(over.status).toBe(400);
-    expect((await over.json()).error).toMatch(/не больше 10 % от всех цветов: сейчас 60 из 330 шт/);
-    // 30 white + 270 double = 300 stems, white exactly 10 %: the classic by the grid (200 ₸), the double 450 ₸
+    expect((await over.json()).error).toMatch(/1 пачка белых на каждые 7 пачек заказа\. Сейчас белых 2 пач\. из 11, можно 1/);
+    // 1 white pack of 10: the classic by the grid (200 ₸), the double 450 ₸
     const r = await (await post(order([{ productId: white, packs: 1 }, { productId: dbl, packs: 9 }], "+77015550909"), "10.0.9.9")).json();
     expect(r.total).toBe(30 * 200 + 270 * 450);
   });
