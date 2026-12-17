@@ -4,7 +4,7 @@ import { DELIVERY_NOTE, PLACE } from "@/lib/templates";
 import { orderCard } from "@/services/orders";
 import { waybillPdf } from "@/services/pdf";
 
-const METHOD = { kaspi_invoice: "Kaspi", cash: "наличные", bank_transfer: "перевод", online: "картой онлайн" } as const;
+const METHOD = { kaspi_invoice: "Kaspi счёт", kaspi_qr: "Kaspi QR", kaspi_transfer: "Kaspi перевод", cash: "наличные", bank_transfer: "безнал по реквизитам", online: "картой онлайн" } as const;
 
 // «Накладная» in the order card: printed for the warehouse, varieties by their shelf number (management 15.12.2026)
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {

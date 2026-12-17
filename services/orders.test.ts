@@ -202,8 +202,9 @@ describe.skipIf(!enabled)("orders service", async () => {
     expect(order.priceLockedAt).not.toBeNull();
 
     expect((await o.recordPayment(id, { amount: 20_000, method: "cash", paid: true, invoiceRef: "", note: "" }, actor)).ok).toBe(false);
-    expect((await o.issueOrder(id, null, actor)).ok).toBe(false); // balance 14 400 not taken
-    ok(await o.issueOrder(id, "cash", actor));
+    expect((await o.issueOrder(id, actor)).ok).toBe(false); // owes 14 400: nothing handed out with a debt (Nikita 17.12.2026)
+    ok(await o.recordPayment(id, { amount: 14_400, method: "cash", paid: true, invoiceRef: "", note: "" }, actor));
+    ok(await o.issueOrder(id, actor));
     expect(await statusOf(id)).toBe("issued");
     const items = await db.select().from(s.orderItems).where(eq(s.orderItems.orderId, id));
     expect(items[0].issuedStems).toBe(120);
@@ -216,18 +217,7 @@ describe.skipIf(!enabled)("orders service", async () => {
     expect((await o.cancelOrder(id, "передумали", actor)).ok).toBe(false);
   });
 
-  it("voids an open balance invoice when the balance is taken at pickup", async () => {
-    const { id } = await placed({ ...base, lines: [{ productId: pink, qtyPacks: 4 }] }); // 24 000 ₸
-    ok(await o.recordPayment(id, { amount: 9_600, method: "kaspi_invoice", paid: true, invoiceRef: "", note: "" }, actor));
-    ok(await o.recordPayment(id, { amount: 14_400, method: "kaspi_invoice", paid: false, invoiceRef: "K3", note: "" }, actor)); // balance invoice sent
-    ok(await o.issueOrder(id, "cash", actor)); // …but the client paid cash at the gate
-    const pays = await db.select().from(s.payments).where(eq(s.payments.orderId, id));
-    expect(pays.find((p) => p.invoiceRef === "K3")!.status).toBe("cancelled");
-    expect((await o.markInvoicePaid(pays.find((p) => p.invoiceRef === "K3")!.id, actor)).ok).toBe(false); // can't be paid twice
-    expect((await o.orderCard(id))!.money).toMatchObject({ paid: 24_000, balance: 0 });
-  });
-
-  it("issues partly by lines, then the rest with the balance (spec §5.5)", async () => {
+  it("issues partly by lines, then the rest, only once nothing is owed (spec §5.5)", async () => {
     // 6 packs × 30 × 200 = 36 000 ₸, prepayment 40 % = 14 400
     const { id } = await placed({ ...base, lines: [{ productId: pink, qtyPacks: 4 }, { productId: red, qtyPacks: 2 }] });
     ok(await o.recordPayment(id, { amount: 14_400, method: "cash", paid: true, invoiceRef: "", note: "" }, actor));
@@ -235,16 +225,17 @@ describe.skipIf(!enabled)("orders service", async () => {
       (await db.select().from(s.orderItems).where(eq(s.orderItems.orderId, id))).find((i) => i.productId === productId)!;
     const [p, r] = [await itemOf(pink), await itemOf(red)];
 
-    expect((await o.issueOrder(id, null, actor, { [p.id]: 5 })).ok).toBe(false); // more than ordered
-    expect((await o.issueOrder(id, null, actor, {})).ok).toBe(false); // nothing handed out
-    ok(await o.issueOrder(id, null, actor, { [p.id]: 3 }));
+    expect((await o.issueOrder(id, actor, { [p.id]: 3 })).ok).toBe(false); // a part with a debt: no (Nikita 17.12.2026)
+    ok(await o.recordPayment(id, { amount: 21_600, method: "kaspi_invoice", paid: true, invoiceRef: "", note: "" }, actor));
+    expect((await o.issueOrder(id, actor, { [p.id]: 5 })).ok).toBe(false); // more than ordered
+    expect((await o.issueOrder(id, actor, {})).ok).toBe(false); // nothing handed out
+    ok(await o.issueOrder(id, actor, { [p.id]: 3 }));
     expect(await statusOf(id)).toBe("prepaid");
     expect([(await itemOf(pink)).issuedStems, (await itemOf(red)).issuedStems]).toEqual([90, 0]);
     expect((await available(seasonId)).get(pink)).toBe(3000 - 120); // the reserve still holds the whole line
 
-    // the rest is a full issue: the balance comes first
-    expect((await o.issueOrder(id, null, actor, { [p.id]: 1, [r.id]: 2 })).ok).toBe(false);
-    ok(await o.issueOrder(id, "kaspi_invoice", actor, { [p.id]: 1, [r.id]: 2 }));
+    // the rest is a full issue
+    ok(await o.issueOrder(id, actor, { [p.id]: 1, [r.id]: 2 }));
     expect(await statusOf(id)).toBe("issued");
     const card = await o.orderCard(id);
     expect(card!.money).toMatchObject({ paid: 36_000, paidInFull: true });
@@ -254,8 +245,10 @@ describe.skipIf(!enabled)("orders service", async () => {
   it("issues a confirmed order only whole with full payment", async () => {
     const { id } = await placed({ ...base, lines: [{ productId: pink, qtyPacks: 4 }] }); // nothing paid
     const [item] = await db.select().from(s.orderItems).where(eq(s.orderItems.orderId, id));
-    expect(await o.issueOrder(id, "cash", actor, { [item.id]: 2 })).toEqual({ ok: false, error: "Без предоплаты заказ выдаётся только целиком, с полной оплатой" });
-    ok(await o.issueOrder(id, "cash", actor));
+    expect((await o.issueOrder(id, actor, { [item.id]: 2 })).ok).toBe(false);
+    expect((await o.issueOrder(id, actor)).ok).toBe(false); // owes 24 000
+    ok(await o.recordPayment(id, { amount: 24_000, method: "cash", paid: true, invoiceRef: "", note: "" }, actor));
+    ok(await o.issueOrder(id, actor));
     const card = await o.orderCard(id);
     expect(card!.order.status).toBe("issued");
     expect(card!.money).toMatchObject({ paid: 24_000, paidInFull: true });
@@ -406,13 +399,13 @@ describe.skipIf(!enabled)("orders service", async () => {
     const { id } = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 4 }], start: "hold" }, actor)); // 24 000 ₸, 40 % = 9 600
     const at = new Date("2026-12-15T09:30:00Z");
     const pdf = { name: "kaspi.pdf", type: "application/pdf", data: Buffer.from("%PDF-1.4 test") };
-    const pay = { amount: 9_600, method: "bank_transfer" as const, paid: true, invoiceRef: "", note: "" };
+    const pay = { amount: 9_600, method: "kaspi_qr" as const, paid: true, invoiceRef: "", note: "" };
     expect((await o.recordPayment(id, { ...pay, paidAt: new Date(Date.now() + 3_600_000) }, actor)).ok).toBe(false); // ahead of now
     expect((await o.recordPayment(id, { ...pay, receipt: { name: "x.svg", type: "image/svg+xml", data: Buffer.from("<svg/>") } }, actor)).ok).toBe(false);
     ok(await o.recordPayment(id, { ...pay, paidAt: at, receipt: pdf }, actor));
     let card = (await o.orderCard(id))!;
     const [pre] = card.payments;
-    expect(pre).toMatchObject({ method: "bank_transfer", paidAt: at });
+    expect(pre).toMatchObject({ method: "kaspi_qr", paidAt: at });
     expect(card.receipts.has(pre.id)).toBe(true);
     expect(await o.receiptFile(pre.id)).toMatchObject({ name: "kaspi.pdf", type: "application/pdf", orderId: id });
     expect(await statusOf(id)).toBe("prepaid");
@@ -433,8 +426,8 @@ describe.skipIf(!enabled)("orders service", async () => {
 
   it("the register of issued orders holds those handed out on the days asked (17.12.2026)", async () => {
     const { id } = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 4 }], start: "hold" }, actor));
-    ok(await o.recordPayment(id, { amount: 9_600, method: "cash", paid: true, invoiceRef: "", note: "" }, actor));
-    ok(await o.issueOrder(id, "cash", actor));
+    ok(await o.recordPayment(id, { amount: 24_000, method: "cash", paid: true, invoiceRef: "", note: "" }, actor));
+    ok(await o.issueOrder(id, actor));
     const today = almatyDay(new Date());
     const number = (await o.orderCard(id))!.order.number;
     expect((await o.issuedBetween(today, today)).map((r) => [r.number, r.total])).toEqual([[number, 24_000]]);

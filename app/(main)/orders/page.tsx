@@ -52,8 +52,12 @@ function NextStep({ r, invoice, ready }: { r: OrderListRow; invoice?: { id: stri
       <PayForm orderId={r.id} amount={dueOf(r)} label={`Оплачено ${tenge(dueOf(r))}`} title={`${r.number}: оплата`} className={btn} />
     );
   // the balance is paid before the waybill (Алиям 17.12.2026): «На выдаче» only from «Полностью оплачен»
-  if (r.status === "prepaid" && bal > 0)
-    return <PayForm orderId={r.id} amount={bal} label={`Остаток ${tenge(bal)} получен`} title={`${r.number}: оплата остатка`} className={btn} />;
+  if ((r.status === "prepaid" || r.status === "ready") && bal > 0)
+    return invoice ? (
+      <PayForm orderId={r.id} amount={invoice.amount} invoice={invoice} label="Счёт оплачен" title={`${r.number}: счёт оплачен`} className={btn} />
+    ) : (
+      <PayForm orderId={r.id} amount={bal} label={`Остаток ${tenge(bal)} получен`} title={`${r.number}: оплата остатка`} className={btn} />
+    );
   if (r.status === "prepaid" && ready)
     // the client came for it: nothing is packed ahead, the waybill goes to the warehouse
     return (
@@ -64,12 +68,7 @@ function NextStep({ r, invoice, ready }: { r: OrderListRow; invoice?: { id: stri
       </ActionForm>
     );
   if (r.status === "prepaid" || r.status === "ready")
-    return bal > 0 ? (
-      // only an order moved to «На выдаче» before 17.12.2026 can still owe here
-      <Link href={`/orders/${r.id}`} className={`btn btn-primary ${small}`}>
-        Доплата {tenge(bal)} · выдать
-      </Link>
-    ) : (
+    return (
       <ActionForm toast action={issueAction} className="">
         <input type="hidden" name="id" value={r.id} />
         <Submit className={btn} confirm={`Выдать ${r.number} целиком?`}>

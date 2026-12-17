@@ -37,7 +37,7 @@ export function DragBoard({ ready, children }: { ready: boolean; children: React
     const allowed = (el: HTMLElement, from: Status, to: string) => {
       const owes = Number(el.dataset.balance) > 0;
       if (to === "paid") return (from === "confirmed" || from === "prepaid") && owes && !!payButton(el);
-      if (to === "ready" && (!ready || owes)) return false;
+      if ((to === "ready" && !ready) || ((to === "ready" || to === "issued") && owes)) return false; // nothing handed out with a debt
       return to !== from && to !== "expired" && canMove(from, to as Status);
     };
 
@@ -130,10 +130,7 @@ export function DragBoard({ ready, children }: { ready: boolean; children: React
         if (sum && to === "paid") sum.value = el.dataset.balance ?? sum.value;
         return;
       }
-      if (to === "issued") {
-        if (Number(el.dataset.balance) > 0) return router.push(`/orders/${id}`); // cash or Kaspi for the balance — chosen there
-        return confirm(`Выдать ${n} целиком?`) && run(issueAction, { id });
-      }
+      if (to === "issued") return confirm(`Выдать ${n} целиком?`) && run(issueAction, { id });
       if (to === "cancelled") {
         const reason = prompt(`${n}: причина отмены`)?.trim();
         return reason ? run(cancelAction, { id, reason }) : undefined;

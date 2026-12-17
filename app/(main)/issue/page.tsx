@@ -2,13 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { issueAction, noShowAction } from "@/app/(main)/actions";
 import { ActionForm, Submit } from "@/components/ActionForm";
+import { PayForm } from "@/components/PayForm";
 import { Stepper } from "@/components/Stepper";
 import { Field } from "@/components/ui";
 import { balanceOf } from "@/lib/board";
 import type { Status } from "@/lib/calc";
 import { addDays, almatyDay, dm, hhmm, prettyPhone, tenge } from "@/lib/format";
 import { currentSeason } from "@/services/catalog";
-import { issueList, orderList } from "@/services/orders";
+import { issueList, orderList, pendingInvoices } from "@/services/orders";
 
 export const metadata: Metadata = { title: "Выдача" };
 
@@ -33,6 +34,8 @@ export default async function IssuePage({ searchParams }: { searchParams: Promis
   const day = /^\d{4}-\d{2}-\d{2}$/.test(sp.date ?? "") ? sp.date! : next ?? today;
   const month = /^\d{4}-\d{2}$/.test(sp.month ?? "") ? sp.month! : day.slice(0, 7);
   const rows = await issueList(season.id, day, statuses, q);
+  // an invoice already sent is the payment to close: a second record would pay twice
+  const invoiceOf = new Map((await pendingInvoices(season.id)).map((i) => [i.orderId, i]));
 
   return (
     <div className="space-y-4">
@@ -49,6 +52,7 @@ export default async function IssuePage({ searchParams }: { searchParams: Promis
         {rows.map((r) => {
           const bal = balanceOf(r);
           const left = r.items.filter((i) => i.issuedStems < i.qtyStems);
+          const invoice = invoiceOf.get(r.id);
           return (
             <li key={r.id} className="card space-y-3">
               <Link href={`/orders/${r.id}`} className="block">
@@ -80,21 +84,19 @@ export default async function IssuePage({ searchParams }: { searchParams: Promis
                 </p>
               )}
               <div className="flex flex-wrap items-start gap-2">
-                <ActionForm toast action={issueAction} className="flex flex-wrap items-center gap-2">
-                  <input type="hidden" name="id" value={r.id} />
-                  {bal > 0 ? (
-                    <>
-                      <Submit name="method" value="cash" confirm={`Принять оплату ${tenge(bal)} наличными и выдать ${r.number}?`}>
-                        Наличными
-                      </Submit>
-                      <Submit name="method" value="kaspi_invoice" className="" confirm={`Принять оплату ${tenge(bal)} по Kaspi и выдать ${r.number}?`}>
-                        Kaspi
-                      </Submit>
-                    </>
+                {/* nothing is handed out with a debt (Nikita 17.12.2026): the payment window first, then «Выдать» */}
+                {bal > 0 ? (
+                  invoice ? (
+                    <PayForm orderId={r.id} amount={invoice.amount} invoice={invoice} label={`Счёт ${tenge(invoice.amount)} оплачен`} title={`${r.number}: счёт оплачен`} className="btn-primary" />
                   ) : (
+                    <PayForm orderId={r.id} amount={bal} label={`Остаток ${tenge(bal)} получен`} title={`${r.number}: оплата остатка`} className="btn-primary" />
+                  )
+                ) : (
+                  <ActionForm toast action={issueAction} className="">
+                    <input type="hidden" name="id" value={r.id} />
                     <Submit confirm={`Выдать ${r.number} целиком?`}>Выдать заказ</Submit>
-                  )}
-                </ActionForm>
+                  </ActionForm>
+                )}
                 <ActionForm toast action={noShowAction}>
                   <input type="hidden" name="id" value={r.id} />
                   <input type="hidden" name="day" value={day} />
@@ -106,7 +108,7 @@ export default async function IssuePage({ searchParams }: { searchParams: Promis
                   </Submit>
                 </ActionForm>
               </div>
-              {r.status !== "confirmed" && (
+              {r.status !== "confirmed" && bal <= 0 && (
                 <details>
                   <summary className="btn">Частичная отгрузка</summary>
                   <ActionForm toast action={issueAction} className="mt-2 space-y-2">
@@ -130,13 +132,13 @@ export default async function IssuePage({ searchParams }: { searchParams: Promis
       {/* the evening check against the storekeeper's copies of the waybills (Алиям 17.12.2026) */}
       <section className="card space-y-3">
         <h2>Реестр выданных заказов</h2>
-        <p className="text-sm text-muted">Накладная, клиент, телефон и сумма; внизу число накладных и общая сумма. За один день — одна и та же дата в обоих полях.</p>
+        <p className="text-sm text-muted">По дню, когда заказ фактически выдан. Накладная, клиент, телефон и сумма; внизу число накладных и общая сумма. За один день — одна и та же дата в обоих полях.</p>
         <form action="/issue/register" target="_blank" className="grid grid-cols-2 gap-3">
           <Field label="С">
-            <input type="date" name="from" defaultValue={day} className="input" required />
+            <input type="date" name="from" defaultValue={today} className="input" required />
           </Field>
           <Field label="По">
-            <input type="date" name="to" defaultValue={day} className="input" required />
+            <input type="date" name="to" defaultValue={today} className="input" required />
           </Field>
           <button name="format" value="pdf" className="btn btn-primary">
             PDF — распечатать

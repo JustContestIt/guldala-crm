@@ -39,7 +39,7 @@ const colorOf = (p: { color: string | null; tulipType: string | null }) => lineL
 
 export const metadata: Metadata = { title: "Заказ" };
 
-const METHOD = { kaspi_invoice: "Kaspi", cash: "Наличные", bank_transfer: "Перевод", online: "Картой онлайн" } as const;
+const METHOD = { kaspi_invoice: "Kaspi счёт", kaspi_qr: "Kaspi QR", kaspi_transfer: "Kaspi перевод", cash: "Наличные", bank_transfer: "Безнал по реквизитам", online: "Картой онлайн" } as const;
 const PAY_STATUS = { pending: "ожидается оплата", paid: "оплачено", cancelled: "отменён" } as const;
 
 // datetime-local value in Almaty time (UTC+5 all year)
@@ -251,10 +251,10 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           </ActionForm>
         )}
         {/* the balance is paid before the waybill (Алиям 17.12.2026): «На выдаче» only once nothing is owed */}
-        {o.status === "prepaid" && m.balance > 0 && !invoice && (
+        {issuable && m.balance > 0 && !invoice && (
           <PayForm orderId={o.id} amount={m.balance} label={`Остаток ${tenge(m.balance)} получен`} title="Оплата остатка" className="btn-primary w-full" />
         )}
-        {o.status === "prepaid" && m.balance > 0 && invoice && (
+        {issuable && m.balance > 0 && invoice && (
           <PayForm orderId={o.id} amount={invoice.amount} invoice={invoice} label={`Счёт ${tenge(invoice.amount)} оплачен`} title="Счёт оплачен" className="btn-primary w-full" />
         )}
         {o.status === "prepaid" && s.ready_status_enabled && m.balance <= 0 && (
@@ -293,24 +293,13 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             </>
           ))}
 
-        {/* with «На выдаче» on, a debt is paid through the window first; without it the gate still takes it on the spot */}
-        {issuable && !(o.status === "prepaid" && s.ready_status_enabled && m.balance > 0) && (
-          <ActionForm action={issueAction} className={m.balance > 0 ? "grid grid-cols-2 gap-2" : ""}>
+        {/* nothing is handed out with a debt (Nikita 17.12.2026): the balance goes through the payment window above first */}
+        {issuable && m.balance <= 0 && (
+          <ActionForm action={issueAction}>
             <input type="hidden" name="id" value={o.id} />
-            {m.balance > 0 ? (
-              <>
-                <Submit name="method" value="cash" confirm={`Принять оплату ${tenge(m.balance)} наличными и выдать ${o.number}?`}>
-                  Наличными
-                </Submit>
-                <Submit name="method" value="kaspi_invoice" className="" confirm={`Принять оплату ${tenge(m.balance)} по Kaspi и выдать ${o.number}?`}>
-                  Kaspi
-                </Submit>
-              </>
-            ) : (
-              <Submit className="btn-primary w-full" confirm={`Выдать ${o.number} целиком?`}>
-                Выдать заказ
-              </Submit>
-            )}
+            <Submit className="btn-primary w-full" confirm={`Выдать ${o.number} целиком?`}>
+              Выдать заказ
+            </Submit>
           </ActionForm>
         )}
 

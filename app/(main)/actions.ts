@@ -16,7 +16,7 @@ import { logged } from "@/services/journal";
 
 const actorOf = (u: User): o.Actor => ({ id: u.id, role: u.role });
 const reply = (r: { ok: boolean; error?: string }, ok: string): FormState => (r.ok ? (refresh(), { ok }) : { error: r.error });
-const METHODS = ["kaspi_invoice", "cash", "bank_transfer"] as const;
+const METHODS = ["kaspi_qr", "kaspi_transfer", "kaspi_invoice", "cash", "bank_transfer"] as const;
 // the payment window (Алиям 17.12.2026): datetime-local in Almaty time, Kazakhstan is UTC+5 all year; empty = now
 const paidAtOf = (fd: FormData) => {
   const v = str(fd, "paidAt", 20);
@@ -183,11 +183,10 @@ export const issueAction = logged("Выдача", async (_: FormState, fd: FormD
   const actor = actorOf(await requireUser());
   const id = uuid(fd, "id");
   if (!id) return noOrder;
-  const method = fd.get("method") ? oneOf(fd, "method", METHODS, "cash") : null;
   const packs = fd.get("partial")
     ? Object.fromEntries([...fd.keys()].filter((k) => k.startsWith("packs:")).map((k) => [k.slice(6), str(fd, k) ? int(fd, k) : 0]))
     : undefined;
-  return reply(await o.issueOrder(id, method, actor, packs), packs ? "Выдача записана" : "Заказ выдан и перемещён в «Выдан»");
+  return reply(await o.issueOrder(id, actor, packs), packs ? "Выдача записана" : "Заказ выдан и перемещён в «Выдан»");
 });
 
 export const noShowAction = logged("Не приехал за заказом", async (_: FormState, fd: FormData): Promise<FormState> => {

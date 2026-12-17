@@ -42,7 +42,7 @@ export const orderCreatedBy = pgEnum("order_created_by", ["client", "operator"])
 export const pickupMethod = pgEnum("pickup_method", ["self_pickup", "delivery"]); // delivery: by Yandex, priced apart (review 12.11.2026, С3)
 export const paymentKind = pgEnum("payment_kind", ["prepayment", "balance", "refund"]);
 // online: the client paid on the acquirer's page by a link from the site (spec §20, integrations/payments.ts)
-export const paymentMethod = pgEnum("payment_method", ["kaspi_invoice", "cash", "bank_transfer", "online"]);
+export const paymentMethod = pgEnum("payment_method", ["kaspi_invoice", "cash", "bank_transfer", "online", "kaspi_qr", "kaspi_transfer"]);
 export const paymentStatus = pgEnum("payment_status", ["pending", "paid", "cancelled"]);
 export const eventType = pgEnum("event_type", ["status_change", "payment", "edit", "note", "notification", "stock", "message_sent"]);
 export const actorType = pgEnum("actor_type", ["user", "system", "client"]);

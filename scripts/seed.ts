@@ -165,7 +165,8 @@ async function main() {
   // issued in full
   const i = await order(5, [["red-classic", 4]], { pickupDate: "2027-03-01" });
   must(await o.recordPayment(i.id, { amount: 9_600, method: "kaspi_invoice", paid: true, invoiceRef: "KSP-1003", note: "" }, actor));
-  must(await o.issueOrder(i.id, "cash", actor));
+  must(await o.recordPayment(i.id, { amount: (await o.orderCard(i.id))!.money.balance, method: "cash", paid: true, invoiceRef: "", note: "" }, actor));
+  must(await o.issueOrder(i.id, actor));
   // partially issued: prepaid, half of the first line already taken
   const pi = await order(6, [["orange-classic", 4], ["yellow-classic", 2]], { pickupDate: "2027-03-02" });
   must(await o.recordPayment(pi.id, { amount: 14_400, method: "cash", paid: true, invoiceRef: "", note: "" }, actor));

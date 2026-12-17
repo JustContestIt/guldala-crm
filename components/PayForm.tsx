@@ -7,16 +7,19 @@ import { ActionForm, Submit } from "./ActionForm";
 import { Sheet } from "./Sheet";
 import { Field } from "./ui";
 
+// the client's list (17.12.2026) + the Kaspi invoice the manager issues in the app
 const METHODS = [
-  ["kaspi_invoice", "Kaspi"],
+  ["kaspi_qr", "Kaspi QR"],
+  ["kaspi_transfer", "Kaspi перевод"],
+  ["kaspi_invoice", "Kaspi счёт"],
   ["cash", "Наличные"],
-  ["bank_transfer", "Перевод"],
+  ["bank_transfer", "Безнал по реквизитам (ИП/ТОО)"],
 ] as const;
 
 // now in Almaty (UTC+5 all year) as a datetime-local value
 const nowLocal = () => new Date(Date.now() + 5 * 3_600_000).toISOString().slice(0, 16);
 
-// The payment window (Алиям 17.12.2026): how much, how (Kaspi, cash, bank transfer), when the money came, and the receipt.
+// The payment window (Алиям 17.12.2026): how much, how (Kaspi QR / transfer / invoice, cash, bank details), when the money came, and the receipt.
 // One window for the board card's button, a card dropped on «Предоплачен» / «Полностью оплачен» (DragBoard clicks the
 // button in [data-pay]) and the order card. An awaited invoice is closed for its own sum: a second record would pay twice.
 export function PayForm({
@@ -61,11 +64,11 @@ export function PayForm({
               </Field>
               <fieldset>
                 <legend className="label">Способ</legend>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   {METHODS.map(([v, l], i) => (
                     <label
                       key={v}
-                      className="btn has-checked:border-accent has-checked:bg-mint has-checked:font-semibold has-checked:text-accent-dark has-focus-visible:outline-2 has-focus-visible:outline-accent"
+                      className="btn last:col-span-2 has-checked:border-accent has-checked:bg-mint has-checked:font-semibold has-checked:text-accent-dark has-focus-visible:outline-2 has-focus-visible:outline-accent"
                     >
                       <input type="radio" name="method" value={v} defaultChecked={i === 0} className="sr-only" />
                       {l}

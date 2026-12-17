@@ -6,7 +6,7 @@ import { ORDER_TEMPLATES } from "./templates";
 
 type Ev = { type: string; fromStatus: string | null; toStatus: string | null; payload: Record<string, unknown> };
 const st = (s: string | null) => (s ? STATUS_LABEL[s as Status] ?? s : "");
-const METHOD: Record<string, string> = { kaspi_invoice: "Kaspi", cash: "наличные", bank_transfer: "перевод", online: "картой онлайн" };
+const METHOD: Record<string, string> = { kaspi_invoice: "Kaspi счёт", kaspi_qr: "Kaspi QR", kaspi_transfer: "Kaspi перевод", cash: "наличные", bank_transfer: "безнал по реквизитам", online: "картой онлайн" };
 const TEMPLATE: Record<string, string> = { ...ORDER_TEMPLATES, quote: "Расчёт", mail: "письмо-подтверждение" };
 
 export function describeEvent(e: Ev): string {

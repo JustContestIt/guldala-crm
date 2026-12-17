@@ -666,12 +666,15 @@ export async function cancelInvoice(paymentId: string, actor: Actor) {
   });
 }
 
-// Spec §5.5 «Выдача». Full: the balance, if any, is taken right now, then issued (spec §9).
-// Partial: `packs` per order line handed out now; the order keeps its status and its whole reserve.
-export const issueOrder = (orderId: string, method: PayMethod | null, actor: Actor, packs?: Record<string, number>) =>
+// Spec §5.5 «Выдача». Nothing is handed out while the order owes (Nikita 17.12.2026): the balance goes through the payment
+// window first. Full: issued. Partial: `packs` per order line handed out now; the order keeps its status and its whole reserve.
+export const issueOrder = (orderId: string, actor: Actor, packs?: Record<string, number>) =>
   mutate(orderId, async (tx, o, season) => {
     if (o.status === "confirmed" && !season.settings.issue_on_full_payment_allowed) fail("Выдача без предоплаты выключена в настройках сезона");
     if (!["confirmed", "prepaid", "ready"].includes(o.status)) fail(`Заказ в статусе «${STATUS_LABEL[o.status]}» не выдать`);
+    o = await reprice(tx, o, actor);
+    const { balance } = money(o.total, o.prepaymentPct, await paysOf(tx, o.id));
+    if (balance > 0) fail(`Сначала отметьте оплату остатка ${tenge(balance)}: с долгом заказ не выдаётся`);
     if (packs) {
       const now = (await itemRows(tx, o.id)).map((i) => {
         const n = packs[i.id] ?? 0;
@@ -687,24 +690,6 @@ export const issueOrder = (orderId: string, method: PayMethod | null, actor: Act
         await log(tx, o.id, actor, "edit", { payload: { issued: now.filter((x) => x.n).map(({ i, n }) => `${i.substituteName ?? i.name} ${n} пач.`).join(", ") } });
         return;
       }
-    }
-    o = await reprice(tx, o, actor);
-    const m = money(o.total, o.prepaymentPct, await paysOf(tx, o.id));
-    if (m.balance > 0) {
-      if (!method) fail(`Сначала примите остаток: ${tenge(m.balance)}`);
-      const [pay] = await tx
-        .insert(payments)
-        .values({ orderId: o.id, kind: "balance", method, status: "paid", amount: m.balance, paidAt: new Date(), recordedBy: actor.id, note: "при выдаче" })
-        .returning();
-      await log(tx, o.id, actor, "payment", { payload: { paymentId: pay.id, amount: pay.amount, method, status: "paid" } });
-      // the whole balance is taken at the gate: an invoice still open for it is void, or a late «Оплачено» pays twice
-      const voided = await tx
-        .update(payments)
-        .set({ status: "cancelled" })
-        .where(and(eq(payments.orderId, o.id), eq(payments.status, "pending")))
-        .returning({ id: payments.id, amount: payments.amount });
-      for (const v of voided) await log(tx, o.id, actor, "payment", { payload: { paymentId: v.id, amount: v.amount, status: "cancelled" } });
-      o = await syncPrepaid(tx, o, actor);
     }
     await tx.update(orderItems).set({ issuedStems: sql`${orderItems.qtyStems}` }).where(eq(orderItems.orderId, o.id));
     await setStatus(tx, o, "issued", actor, { issuedAt: new Date() });
