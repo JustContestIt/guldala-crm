@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Status } from "./calc";
-import { COL_LABEL, groupBoard, paidLine, payReady, type WaitRow } from "./board";
+import { CLOSED_SHOWN, COL_LABEL, groupBoard, paidLine, payReady, type WaitRow } from "./board";
 
 describe("groupBoard: the funnel of 16.12.2026", () => {
   const rows = (
@@ -15,18 +15,27 @@ describe("groupBoard: the funnel of 16.12.2026", () => {
       ["prepaid", 100], // nothing left to pay
       ["ready", 100],
     ] as [Status, number][]
-  ).map(([status, paid], i) => ({ status, total: 100, paid, i }));
+  ).map(([status, paid], i) => ({ status, total: 100, paid, i, updatedAt: new Date(2026, 11, 1, 0, i) }));
 
-  it("one column a step, «Полностью оплачен» between «Предоплачен» and «Готов к выдаче», closed ones hidden", () => {
-    const cols = groupBoard(rows, false);
-    expect(cols.map((c) => COL_LABEL[c.col])).toEqual(["Заказ оформлен", "Бронь", "Предоплачен", "Полностью оплачен", "Готов к выдаче", "Выдан"]);
-    expect(cols.map((c) => c.rows.map((r) => r.i))).toEqual([[1], [0, 3], [6], [7], [8], [4]]);
+  it("one column a step, «Полностью оплачен» between «Предоплачен» and «На выдаче», «Отменён» after «Выдан»", () => {
+    const cols = groupBoard(rows);
+    expect(cols.map((c) => COL_LABEL[c.col])).toEqual(["Заказ оформлен", "Бронь", "Предоплачен", "Полностью оплачен", "На выдаче", "Выдан", "Отменён"]);
+    expect(cols.map((c) => c.rows.map((r) => r.i))).toEqual([[1], [0, 3], [6], [7], [8], [4], [5, 2]]); // closed ones: newest first
   });
 
-  it("«Отменён» holds the cancelled and the lapsed holds, on request", () => {
-    const cols = groupBoard(rows, true);
-    expect(cols.at(-1)).toMatchObject({ col: "cancelled", rows: [{ i: 2 }, { i: 5 }] });
+  it("«Отменён» holds the cancelled and the lapsed holds", () => {
+    const cols = groupBoard(rows);
+    expect(cols.at(-1)).toMatchObject({ col: "cancelled", rows: [{ i: 5 }, { i: 2 }] });
     expect(cols.flatMap((c) => c.rows)).toHaveLength(rows.length);
+  });
+
+  it("«Выдан» and «Отменён» show their newest 30 of hundreds, the header counts them all", () => {
+    const many = Array.from({ length: 400 }, (_, i) => ({ status: (i % 2 ? "issued" : "cancelled") as Status, total: 100, paid: 0, i, updatedAt: new Date(2027, 2, 1, 0, i) }));
+    const active = { status: "confirmed" as Status, total: 100, paid: 0, i: -1, updatedAt: new Date(2026, 0, 1) };
+    const cols = groupBoard([...many, ...Array(50).fill(active)]);
+    const issued = cols.find((c) => c.col === "issued")!;
+    expect([issued.all.length, issued.rows.length, issued.rows[0].i]).toEqual([200, CLOSED_SHOWN, 399]);
+    expect(cols.find((c) => c.col === "confirmed")!.rows).toHaveLength(50); // the working ones are never cut
   });
 });
 

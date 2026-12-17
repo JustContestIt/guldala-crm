@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { splitLabel, waybillPdf } from "./pdf";
 
 describe("накладная", () => {
-  it("splits the shelf number off the label, and draws a PDF", async () => {
+  it("splits the shelf number off the label, and draws a PDF: two copies, a page each", async () => {
     expect(splitLabel("09 Strong Love")).toEqual({ no: "09", name: "Strong Love" });
     expect(splitLabel("Красный классический")).toEqual({ no: "", name: "Красный классический" });
     const pdf = await waybillPdf({
@@ -17,9 +17,13 @@ describe("накладная", () => {
       discount: 0,
       storageFee: 0,
       total: 30_000,
+      pct: 40,
+      prepayment: 12_000,
+      payments: [{ at: "15.12.2026 14:30", method: "Kaspi", amount: 12_000 }],
       paid: 12_000,
       balance: 18_000,
     });
     expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(pdf.toString("latin1").match(/\/Type \/Page\b(?!s)/g)).toHaveLength(2); // the storekeeper's and the client's
   });
 });

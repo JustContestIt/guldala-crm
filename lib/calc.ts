@@ -44,9 +44,14 @@ export const discounted = (price: number, offPct: number) => Math.round((price *
 export const discountAmount = (subtotal: number, pct: number) => Math.floor((subtotal * pct) / 100);
 
 // 0 = «без предоплаты»: the manager's choice only (call 14.12.2026), services/orders.ts refuses it from the site and the bot
-export const isValidPct = (pct: number, s: SeasonSettings) =>
-  pct === 0 ||
-  (Number.isInteger(pct) && pct >= s.prepayment_min_pct && pct <= s.prepayment_max_pct && (pct - s.prepayment_min_pct) % s.prepayment_step === 0);
+// The manager may set any whole percent for one order (Алиям 17.12.2026); the site and the bot keep the season's steps
+export const isValidPct = (pct: number, s: SeasonSettings, manager = false) =>
+  manager
+    ? Number.isInteger(pct) && pct >= 0 && pct <= 100
+    : pct === 0 ||
+      (Number.isInteger(pct) && pct >= s.prepayment_min_pct && pct <= s.prepayment_max_pct && (pct - s.prepayment_min_pct) % s.prepayment_step === 0);
+export const pctRule = (s: SeasonSettings, manager = false) =>
+  manager ? "Предоплата — целое число от 0 до 100 %" : `Предоплата — от ${s.prepayment_min_pct} до ${s.prepayment_max_pct} % с шагом ${s.prepayment_step}`;
 
 // Periods either match or don't touch, and a period has one price per «от N шт»
 export function gridProblems(rules: Omit<Rule, "id">[]): string[] {
@@ -131,6 +136,7 @@ export type OrderCheck = {
   lines: (Line & { name: string })[];
   settings: SeasonSettings;
   pct: number;
+  manager?: boolean; // any whole % (isValidPct)
   pickupDate: string | null;
   pickupTime: string | null; // "HH:MM"
   pickupFrom: string;
@@ -150,8 +156,7 @@ export function orderProblems(o: OrderCheck): string[] {
     for (const l of o.lines)
       if (l.qtyPacks * l.packSize < s.min_order_stems) out.push(`${l.name}: минимум ${s.min_order_stems} шт на цвет`);
   }
-  if (!isValidPct(o.pct, s))
-    out.push(`Предоплата — от ${s.prepayment_min_pct} до ${s.prepayment_max_pct} % с шагом ${s.prepayment_step}`);
+  if (!isValidPct(o.pct, s, o.manager)) out.push(pctRule(s, o.manager));
   if (o.pickupDate && (o.pickupDate < o.pickupFrom || o.pickupDate > o.pickupTo)) out.push("Дата выдачи вне окна выдачи сезона");
   if (o.pickupTime) {
     const hours = parseHours(hoursFor(s, o.pickupDate));

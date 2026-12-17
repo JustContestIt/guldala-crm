@@ -8,8 +8,9 @@ import type { Season } from "./catalog";
 import { packsSql } from "./orders";
 
 export const CLIENT_TYPES = {
+  new: "Новый", // who wrote to WhatsApp or ordered on the site first; the manager sets the real type later (Алиям 17.12.2026)
   flower_shop: "Цветочный магазин",
-  reseller: "Перекупщик",
+  reseller: "Посредник", // was «Перекупщик» (Алиям 17.12.2026)
   landscaper: "Ландшафтный дизайнер",
   corporate: "Корпоративный клиент", // the two added by Алиям 16.12.2026
   greenhouse: "Тепличное хозяйство",

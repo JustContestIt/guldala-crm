@@ -1,14 +1,17 @@
 import { desc } from "drizzle-orm";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { closeLeadAction, invoiceAction, issueAction, paymentAction, statusAction } from "@/app/(main)/actions";
+import { closeLeadAction, issueAction, paymentAction, statusAction } from "@/app/(main)/actions";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { DragBoard } from "@/components/DragBoard";
+import { PayForm } from "@/components/PayForm";
+import { ScrollTop } from "@/components/ScrollTop";
 import { db } from "@/db";
 import { seasons } from "@/db/schema";
-import { balanceOf, BOARD, COL_HINT, COL_LABEL, dueOf, groupBoard, left, paidLine, payReady, waiting } from "@/lib/board";
-import { dmhm, prettyPhone, tenge } from "@/lib/format";
-import { DROP_LABEL, invoicePaidQ } from "@/lib/status";
+import { requireUser } from "@/lib/auth";
+import { balanceOf, COL_HINT, COL_LABEL, colOf, dueOf, groupBoard, left, paidLine, payReady, waiting, type Col } from "@/lib/board";
+import { dm, dmhm, hhmm, prettyPhone, tenge } from "@/lib/format";
+import { DROP_LABEL } from "@/lib/status";
 import { currentSeason } from "@/services/catalog";
 import { leads } from "@/services/messages";
 import { orderList, pendingInvoices, type OrderListRow } from "@/services/orders";
@@ -21,32 +24,19 @@ const small = "min-h-9 w-full text-xs";
 // The one next step of a card, a tap away from the board; anything else is on the order card
 function NextStep({ r, invoice, ready }: { r: OrderListRow; invoice?: { id: string; amount: number; method: string }; ready: boolean }) {
   const bal = balanceOf(r);
-  if (r.status === "prepaid" && ready)
-    // packed and waiting for the client; a client who comes earlier is issued from the order card or by a drag to «Выдан»
-    return (
-      <ActionForm toast action={statusAction} className="">
-        <input type="hidden" name="id" value={r.id} />
-        <input type="hidden" name="op" value="ready" />
-        <Submit className={`btn-primary ${small}`}>Собран — на выдачу</Submit>
-      </ActionForm>
-    );
+  const btn = `btn-primary ${small}`;
   if (r.status === "new" || r.status === "expired")
     return (
       <ActionForm toast action={statusAction} className="">
         <input type="hidden" name="id" value={r.id} />
         <input type="hidden" name="op" value={r.status === "new" ? "confirm" : "resume"} />
-        <Submit className={`btn-primary ${small}`}>{r.status === "new" ? "Подтвердить" : "Возобновить"}</Submit>
+        <Submit className={btn}>{r.status === "new" ? "Подтвердить" : "Возобновить"}</Submit>
       </ActionForm>
     );
   if (r.status === "confirmed")
     // an invoice already sent is the payment to close — a second record would pay twice
     return invoice ? (
-      <ActionForm toast action={invoiceAction} className="">
-        <input type="hidden" name="paymentId" value={invoice.id} />
-        <Submit className={`btn-primary ${small}`} confirm={`${r.number}: ${invoicePaidQ(invoice.method, tenge(invoice.amount))}`}>
-          Счёт оплачен
-        </Submit>
-      </ActionForm>
+      <PayForm orderId={r.id} amount={invoice.amount} invoice={invoice} label="Счёт оплачен" title={`${r.number}: счёт оплачен`} className={btn} />
     ) : payReady(r) ? (
       // the client is waiting for the invoice (10.12.2026): it is issued in the Kaspi app, the tap tells the client and the board
       <ActionForm toast action={paymentAction} className="">
@@ -54,29 +44,35 @@ function NextStep({ r, invoice, ready }: { r: OrderListRow; invoice?: { id: stri
         <input type="hidden" name="amount" value={dueOf(r)} />
         <input type="hidden" name="method" value="kaspi_invoice" />
         <input type="hidden" name="pending" value="on" />
-        <Submit className={`btn-primary ${small}`} confirm={`${r.number}: счёт Kaspi на ${tenge(dueOf(r))} выставлен? Клиенту уйдёт сообщение.`}>
+        <Submit className={btn} confirm={`${r.number}: счёт Kaspi на ${tenge(dueOf(r))} выставлен? Клиенту уйдёт сообщение.`}>
           Счёт выставлен
         </Submit>
       </ActionForm>
     ) : (
-      <ActionForm toast action={paymentAction} className="">
+      <PayForm orderId={r.id} amount={dueOf(r)} label={`Оплачено ${tenge(dueOf(r))}`} title={`${r.number}: оплата`} className={btn} />
+    );
+  // the balance is paid before the waybill (Алиям 17.12.2026): «На выдаче» only from «Полностью оплачен»
+  if (r.status === "prepaid" && bal > 0)
+    return <PayForm orderId={r.id} amount={bal} label={`Остаток ${tenge(bal)} получен`} title={`${r.number}: оплата остатка`} className={btn} />;
+  if (r.status === "prepaid" && ready)
+    // the client came for it: nothing is packed ahead, the waybill goes to the warehouse
+    return (
+      <ActionForm toast action={statusAction} className="">
         <input type="hidden" name="id" value={r.id} />
-        <input type="hidden" name="amount" value={dueOf(r)} />
-        <input type="hidden" name="method" value="kaspi_invoice" />
-        <Submit className={`btn-primary ${small}`} confirm={`${r.number}: предоплата ${tenge(dueOf(r))} по Kaspi получена?`}>
-          Оплачено {tenge(dueOf(r))}
-        </Submit>
+        <input type="hidden" name="op" value="ready" />
+        <Submit className={btn}>Клиент приехал — на выдачу</Submit>
       </ActionForm>
     );
   if (r.status === "prepaid" || r.status === "ready")
     return bal > 0 ? (
+      // only an order moved to «На выдаче» before 17.12.2026 can still owe here
       <Link href={`/orders/${r.id}`} className={`btn btn-primary ${small}`}>
         Доплата {tenge(bal)} · выдать
       </Link>
     ) : (
       <ActionForm toast action={issueAction} className="">
         <input type="hidden" name="id" value={r.id} />
-        <Submit className={`btn-primary ${small}`} confirm={`Выдать ${r.number} целиком?`}>
+        <Submit className={btn} confirm={`Выдать ${r.number} целиком?`}>
           Выдать
         </Submit>
       </ActionForm>
@@ -86,6 +82,7 @@ function NextStep({ r, invoice, ready }: { r: OrderListRow; invoice?: { id: stri
 
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
+  const owner = (await requireUser()).role === "owner";
   const all = await db.select().from(seasons).orderBy(desc(seasons.peakDate));
   const cur = await currentSeason();
   const season = all.find((s) => s.id === sp.season) ?? cur;
@@ -96,19 +93,21 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       </p>
     );
   const q = sp.q ?? "";
-  const closed = sp.closed === "1";
   const bouquets = sp.kind === "bouquets"; // only the corporate bouquets (Nikita 15.12.2026)
-  const href = (p: Record<string, string>) => `/orders?${new URLSearchParams({ season: season.id, q, closed: closed ? "1" : "", kind: bouquets ? "bouquets" : "", ...p })}`;
+  // «Excel» of a column (Алиям 17.12.2026): its clients with names and phones, owner only as the client base's «Выгрузить»
+  const excel = (col: string) => `/orders/export?${new URLSearchParams({ season: season.id, q, kind: bouquets ? "bouquets" : "", col })}`;
+  const list = sp.view === "list"; // the same orders as a table (Nikita 17.12.2026)
+  const href = (p: Record<string, string>) => `/orders?${new URLSearchParams({ season: season.id, q, kind: bouquets ? "bouquets" : "", view: list ? "list" : "", ...p })}`;
   const ready = season.settings.ready_status_enabled;
   const [listed, invoices, inquiries] = await Promise.all([
-    orderList({ seasonId: season.id, statuses: closed ? [] : BOARD, q }),
+    orderList({ seasonId: season.id, statuses: [], q }), // every status: «Отменён» is always on the board (Алиям 17.12.2026)
     pendingInvoices(season.id),
     // «Новый»: inquiries are of today's season, no bouquets among them
     season.id === cur?.id && !bouquets ? leads(season.id, q) : null,
   ]);
   const rows = bouquets ? listed.filter((r) => r.bouquets !== null) : listed;
   const invoiceOf = new Map(invoices.map((i) => [i.orderId, i]));
-  const cols = groupBoard(rows, closed).filter((c) => c.col !== "ready" || ready || c.rows.length);
+  const cols = groupBoard(rows).filter((c) => c.col !== "ready" || ready || c.all.length);
 
   return (
     <div className="space-y-3">
@@ -131,8 +130,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
 
       <form className="flex gap-2">
         <input type="hidden" name="season" value={season.id} />
-        {closed && <input type="hidden" name="closed" value="1" />}
         {bouquets && <input type="hidden" name="kind" value="bouquets" />}
+        {list && <input type="hidden" name="view" value="list" />}
         <input name="q" defaultValue={q} type="search" placeholder="Телефон, имя, магазин, номер" aria-label="Поиск по заказам" className="input" />
         {q && (
           <Link href={href({ q: "" })} className="btn shrink-0">
@@ -142,10 +141,17 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       </form>
 
       {/* on top: under a long board it would never be found (review 09.11.2026, К24) */}
-      <div className="flex flex-wrap gap-2">
-        <Link href={href({ closed: closed ? "" : "1" })} className="inline-flex rounded-full border border-line bg-white px-3 py-1.5 text-sm">
-          {closed ? "Скрыть отменённые" : "Показать отменённые"}
-        </Link>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex rounded-full border border-line bg-white p-0.5 text-sm">
+          {[
+            ["", "Доска"],
+            ["list", "Список"],
+          ].map(([v, label]) => (
+            <Link key={v} href={href({ view: v })} aria-current={(v === "list") === list ? "page" : undefined} className={`rounded-full px-3 py-1 ${(v === "list") === list ? "bg-accent text-white" : ""}`}>
+              {label}
+            </Link>
+          ))}
+        </div>
         <Link
           href={href({ kind: bouquets ? "" : "bouquets" })}
           className={`inline-flex rounded-full border px-3 py-1.5 text-sm ${bouquets ? "border-accent bg-accent text-white" : "border-line bg-white"}`}
@@ -154,6 +160,10 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         </Link>
       </div>
 
+      {list ? (
+        <OrderTable rows={rows} stage={sp.stage ?? ""} sort={sp.sort ?? ""} href={href} excel={owner ? excel : null} />
+      ) : (
+      <>
       <p className="text-xs text-muted">
         Клиент идёт слева направо: от первого сообщения до выдачи. Кнопка на карточке делает следующий шаг. Карточку заказа можно и перетащить в другую колонку — на телефоне подержите палец.
       </p>
@@ -166,9 +176,12 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           // clients, not orders: no drag; a card leaves when an order is placed or by «Не актуально» (Алиям 16.12.2026)
           <section aria-label="Новый" className="-mx-1 flex flex-col gap-1.5 rounded-2xl p-1 lg:mx-0 lg:min-w-60 lg:flex-1 lg:bg-line/40 lg:p-2">
             <header className="px-1">
-              <h2 className="text-sm leading-tight">
-                Новый <span className="text-xs font-normal text-muted tabular-nums">· {inquiries.length}</span>
-              </h2>
+              <div className="flex items-baseline justify-between gap-2">
+                <h2 className="text-sm leading-tight">
+                  Новый <span className="text-xs font-normal text-muted tabular-nums">· {inquiries.length}</span>
+                </h2>
+                {owner && inquiries.length > 0 && <Excel href={excel("lead")} />}
+              </div>
               <p className="mt-0.5 text-xs text-muted">Написали в WhatsApp, заказа ещё нет: ведёт бот или менеджер. Оформят заказ — карточка уйдёт в «Заказ оформлен».</p>
             </header>
             <ul className="no-scrollbar flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
@@ -205,14 +218,17 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
             className="group -mx-1 flex flex-col gap-1.5 rounded-2xl p-1 transition-colors data-[drop]:bg-mint/60 data-[drop]:outline-2 data-[drop]:outline-dashed data-[drop]:outline-accent/50 data-[over]:bg-mint data-[over]:outline-accent lg:mx-0 lg:min-w-60 lg:flex-1 lg:bg-line/40 lg:p-2"
           >
             <header className="px-1">
-              <h2 className="text-sm leading-tight">
-                {COL_LABEL[c.col]}{" "}
-                <span className="text-xs font-normal text-muted tabular-nums">
-                  · {c.rows.length} · {c.rows.reduce((a, r) => a + r.packs, 0)} пач.
-                </span>
-              </h2>
+              <div className="flex items-baseline justify-between gap-2">
+                <h2 className="text-sm leading-tight">
+                  {COL_LABEL[c.col]}{" "}
+                  <span className="text-xs font-normal text-muted tabular-nums">
+                    · {c.all.length} · {c.all.reduce((a, r) => a + r.packs, 0)} пач.
+                  </span>
+                </h2>
+                {owner && c.all.length > 0 && <Excel href={excel(c.col)} />}
+              </div>
               <p className="mt-0.5 text-xs text-muted group-data-[drop]:hidden">{COL_HINT[c.col]}</p>
-              {c.col !== "paid" && DROP_LABEL[c.col] && <p className="mt-0.5 hidden text-xs font-semibold text-accent-dark group-data-[drop]:block">↓ {DROP_LABEL[c.col]}</p>}
+              <p className="mt-0.5 hidden text-xs font-semibold text-accent-dark group-data-[drop]:block">↓ {c.col === "paid" ? "Отпустите — остаток получен" : DROP_LABEL[c.col]}</p>
             </header>
             <ul className="no-scrollbar flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
               {c.rows.map((r) => (
@@ -251,16 +267,140 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
               ))}
               {!c.rows.length && <li className="py-1 text-sm text-muted">—</li>}
             </ul>
+            {c.all.length > c.rows.length && (
+              <p className="px-1 text-xs text-muted">
+                Показаны последние {c.rows.length} из {c.all.length}: остальные — через поиск{owner ? " или Excel" : ""}.
+              </p>
+            )}
           </section>
         ))}
       </div>
-      {!closed && (
-        // fixed above the bottom bar, only while a card is dragged: drop here to cancel (asks for the reason)
-        <section data-col="cancelled" aria-label="Отменить заказ" className="fixed inset-x-4 bottom-20 z-50 mx-auto hidden max-w-3xl rounded-2xl border-2 border-dashed border-up/50 bg-up-bg p-4 text-center text-sm font-semibold text-up shadow-lg data-[drop]:block data-[over]:border-up data-[over]:bg-up data-[over]:text-white">
-          Отменить заказ
-        </section>
-      )}
+      {/* fixed above the bottom bar, only while a card is dragged: drop here to cancel (asks for the reason); on a phone the
+          «Отменён» row is far down the page */}
+      <section data-col="cancelled" aria-label="Отменить заказ" className="fixed inset-x-4 bottom-20 z-50 mx-auto hidden max-w-3xl rounded-2xl border-2 border-dashed border-up/50 bg-up-bg p-4 text-center text-sm font-semibold text-up shadow-lg data-[drop]:block data-[over]:border-up data-[over]:bg-up data-[over]:text-white">
+        Отменить заказ
+      </section>
       </DragBoard>
+      </>
+      )}
+      <ScrollTop />
+    </div>
+  );
+}
+
+const Excel = ({ href }: { href: string }) => (
+  <a href={href} download className="shrink-0 text-xs font-semibold text-accent underline" title="Выгрузить клиентов этой колонки в Excel">
+    Excel
+  </a>
+);
+
+// «Список»: every order of the season in one table (Nikita 17.12.2026); a stage chip filters, a header sorts
+type Sort = "created" | "pickup" | "total" | "balance";
+const SORTS: Record<Sort, { label: string; cmp: (a: OrderListRow, b: OrderListRow) => number }> = {
+  created: { label: "Создан", cmp: (a, b) => +b.createdAt - +a.createdAt },
+  pickup: { label: "Выдача", cmp: (a, b) => (a.pickupDate ?? "9").localeCompare(b.pickupDate ?? "9") || (a.pickupTime ?? "9").localeCompare(b.pickupTime ?? "9") },
+  total: { label: "Сумма", cmp: (a, b) => b.total - a.total },
+  balance: { label: "Остаток", cmp: (a, b) => balanceOf(b) - balanceOf(a) },
+};
+const STAGES: Col[] = ["new", "confirmed", "prepaid", "paid", "ready", "issued", "cancelled"];
+const dead = (r: OrderListRow) => colOf(r) === "cancelled";
+
+function OrderTable({ rows, stage, sort, href, excel }: { rows: OrderListRow[]; stage: string; sort: string; href: (p: Record<string, string>) => string; excel: ((col: string) => string) | null }) {
+  const st = STAGES.find((c) => c === stage);
+  const key: Sort = sort in SORTS ? (sort as Sort) : "created";
+  const shown = rows.filter((r) => !st || colOf(r) === st).sort(SORTS[key].cmp);
+  const live = shown.filter((r) => !dead(r)); // the sums leave out cancelled orders
+  const chip = (on: boolean) => `inline-flex rounded-full border px-3 py-1 text-sm ${on ? "border-accent bg-accent text-white" : "border-line bg-white"}`;
+  const th = "sticky top-0 z-10 border-b border-line bg-surface px-2 py-2 text-left text-xs font-semibold whitespace-nowrap text-muted";
+  const num = "px-2 py-2 text-right tabular-nums whitespace-nowrap";
+  const sortTh = (k: Sort, right = false) => (
+    <th className={`${th} ${right ? "text-right" : ""}`} aria-sort={k === key ? "descending" : undefined}>
+      <Link href={href({ stage, sort: k })} className={k === key ? "text-ink" : "underline decoration-dotted underline-offset-2"}>
+        {SORTS[k].label}
+        {k === key ? " ↓" : ""}
+      </Link>
+    </th>
+  );
+  return (
+    // data-wide: the table takes the whole width of a laptop, as the board does
+    <div data-wide className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Link href={href({ sort })} className={chip(!st)}>
+          Все · {rows.length}
+        </Link>
+        {STAGES.map((c) => {
+          const n = rows.filter((r) => colOf(r) === c).length;
+          return n ? (
+            <Link key={c} href={href({ stage: c, sort })} className={chip(c === st)}>
+              {COL_LABEL[c]} · {n}
+            </Link>
+          ) : null;
+        })}
+        {st && excel && <Excel href={excel(st)} />}
+      </div>
+      <p className="text-xs text-muted">Переписки без заказа («Новый») — на доске. Номер заказа открывает его карточку.</p>
+      <div className="-mx-4 overflow-x-auto px-4 lg:overflow-visible">
+        <table className="w-full min-w-[60rem] border-separate border-spacing-0 text-sm">
+          <thead>
+            <tr>
+              <th className={th}>Номер</th>
+              <th className={th}>Клиент</th>
+              <th className={th}>Телефон</th>
+              <th className={th}>Этап</th>
+              <th className={`${th} text-right`}>Пачек</th>
+              {sortTh("total", true)}
+              <th className={`${th} text-right`}>Оплачено</th>
+              {sortTh("balance", true)}
+              {sortTh("pickup")}
+              {sortTh("created")}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((r) => (
+              <tr key={r.id} className={`hover:bg-mint/60 ${dead(r) ? "text-muted" : ""}`}>
+                <td className="border-b border-line px-2 py-2 whitespace-nowrap">
+                  <Link href={`/orders/${r.id}`} className="font-semibold text-accent tabular-nums hover:underline">
+                    {r.number}
+                  </Link>
+                </td>
+                <td className="max-w-64 border-b border-line px-2 py-2">
+                  <span className="block truncate font-semibold">{r.company || r.name || "—"}</span>
+                  {r.company && r.name && <span className="block truncate text-xs text-muted">{r.name}</span>}
+                </td>
+                <td className="border-b border-line px-2 py-2 whitespace-nowrap tabular-nums">{prettyPhone(r.phone)}</td>
+                <td className="border-b border-line px-2 py-2 whitespace-nowrap">{COL_LABEL[colOf(r)]}</td>
+                <td className={`${num} border-b border-line`}>{r.bouquets ? `${r.bouquets} букет.` : r.packs}</td>
+                <td className={`${num} border-b border-line font-semibold`}>{tenge(r.total)}</td>
+                <td className={`${num} border-b border-line`}>{r.paid ? tenge(r.paid) : "—"}</td>
+                <td className={`${num} border-b border-line`}>{!dead(r) && balanceOf(r) ? tenge(balanceOf(r)) : "—"}</td>
+                <td className="border-b border-line px-2 py-2 whitespace-nowrap tabular-nums">{r.pickupDate ? `${dm(r.pickupDate)} ${hhmm(r.pickupTime)}` : "—"}</td>
+                <td className="border-b border-line px-2 py-2 whitespace-nowrap text-muted tabular-nums">{dmhm(r.createdAt)}</td>
+              </tr>
+            ))}
+            {!shown.length && (
+              <tr>
+                <td colSpan={10} className="px-2 py-6 text-center text-muted">
+                  Заказов нет
+                </td>
+              </tr>
+            )}
+          </tbody>
+          {live.length > 0 && (
+            <tfoot>
+              <tr className="font-semibold">
+                <td colSpan={4} className="px-2 py-2">
+                  Итого{live.length === shown.length ? "" : " без отменённых"} · {live.length} зак.
+                </td>
+                <td className={num}>{live.reduce((a, r) => a + r.packs, 0)}</td>
+                <td className={num}>{tenge(live.reduce((a, r) => a + r.total, 0))}</td>
+                <td className={num}>{tenge(live.reduce((a, r) => a + r.paid, 0))}</td>
+                <td className={num}>{tenge(live.reduce((a, r) => a + balanceOf(r), 0))}</td>
+                <td colSpan={2} />
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
     </div>
   );
 }

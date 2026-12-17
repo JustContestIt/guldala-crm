@@ -16,8 +16,9 @@ import { Calculator, DraftDone } from "./Calculator";
 export const metadata: Metadata = { title: "Заказ вручную" };
 
 // One screen for a manual order (review 09.11.2026, К28): the board's «+ Заказ» and the client card land here too.
-// ?phone= fills the client in; ?order= is the order just created, with its confirmation for the client (К30, К31)
-export default async function QuotePage({ searchParams }: { searchParams: Promise<{ phone?: string; order?: string }> }) {
+// ?phone= fills the client in; ?draft= opens a draft from «Черновики»; ?order= is the order just created, with its confirmation
+// for the client (К30, К31)
+export default async function QuotePage({ searchParams }: { searchParams: Promise<{ phone?: string; order?: string; draft?: string }> }) {
   await requireUser();
   const sp = await searchParams;
   if (sp.order) return <Created id={sp.order} />;
@@ -41,7 +42,10 @@ export default async function QuotePage({ searchParams }: { searchParams: Promis
   return (
     <div className="space-y-4">
       <h1>Заказ вручную</h1>
+      {/* keyed: «Вручную» in the nav from an opened draft starts a new one */}
       <Calculator
+        key={sp.draft ?? ""}
+        draft={sp.draft ?? ""}
         products={products}
         rules={rules}
         settings={season.settings}

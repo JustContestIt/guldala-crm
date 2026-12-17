@@ -25,35 +25,20 @@ export default async function IssuePage({ searchParams }: { searchParams: Promis
   const today = almatyDay(new Date());
   const q = sp.q ?? "";
   const statuses: Status[] = ["prepaid", "ready", ...(season.settings.issue_on_full_payment_allowed ? (["confirmed"] as const) : [])];
+  // orders still to hand out, by their day: the counts in the calendar
+  const perDay = new Map<string, number>();
+  for (const r of await orderList({ seasonId: season.id, statuses, q: "" })) if (r.pickupDate) perDay.set(r.pickupDate, (perDay.get(r.pickupDate) ?? 0) + 1);
   // no day chosen: today, or — when nobody comes today — the nearest day someone does, without an extra tap
-  const next = sp.date
-    ? undefined
-    : (await orderList({ seasonId: season.id, statuses, q: "" }))
-        .map((r) => r.pickupDate)
-        .filter((d): d is string => !!d && d >= today)
-        .sort()[0];
+  const next = sp.date ? undefined : [...perDay.keys()].filter((d) => d >= today).sort()[0];
   const day = /^\d{4}-\d{2}-\d{2}$/.test(sp.date ?? "") ? sp.date! : next ?? today;
+  const month = /^\d{4}-\d{2}$/.test(sp.month ?? "") ? sp.month! : day.slice(0, 7);
   const rows = await issueList(season.id, day, statuses, q);
-  const days: string[] = [];
-  // from today on: the window may open months before the peak, and the days already gone would push today off screen
-  for (let d = season.pickupFrom > today ? season.pickupFrom : today; d <= season.pickupTo; d = addDays(d, 1)) days.push(d);
-  if (!days.includes(today)) days.unshift(today);
 
   return (
     <div className="space-y-4">
       <h1>Выдача {dm(day)}</h1>
       {!sp.date && day !== today && <p className="-mt-2 text-sm text-muted">Сегодня выдач нет — показан ближайший день</p>}
-      <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4">
-        {days.map((d) => (
-          <Link
-            key={d}
-            href={`/issue?date=${d}`}
-            className={`shrink-0 rounded-full border px-3 py-1.5 font-semibold tabular-nums ${d === day ? "border-accent bg-accent text-white" : "border-line bg-white"}`}
-          >
-            {d === today ? "сегодня" : dm(d)}
-          </Link>
-        ))}
-      </div>
+      <Calendar month={month} day={day} today={today} perDay={perDay} from={season.pickupFrom} to={season.pickupTo} />
       <form className="flex gap-2">
         <input type="hidden" name="date" value={day} />
         <input name="q" defaultValue={q} type="search" inputMode="search" placeholder="Номер заказа или 4 цифры телефона" aria-label="Поиск" className="input" />
@@ -141,6 +126,81 @@ export default async function IssuePage({ searchParams }: { searchParams: Promis
         })}
         {!rows.length && <li className="card text-center text-muted">На {dm(day)} выдач нет</li>}
       </ul>
+
+      {/* the evening check against the storekeeper's copies of the waybills (Алиям 17.12.2026) */}
+      <section className="card space-y-3">
+        <h2>Реестр выданных заказов</h2>
+        <p className="text-sm text-muted">Накладная, клиент, телефон и сумма; внизу число накладных и общая сумма. За один день — одна и та же дата в обоих полях.</p>
+        <form action="/issue/register" target="_blank" className="grid grid-cols-2 gap-3">
+          <Field label="С">
+            <input type="date" name="from" defaultValue={day} className="input" required />
+          </Field>
+          <Field label="По">
+            <input type="date" name="to" defaultValue={day} className="input" required />
+          </Field>
+          <button name="format" value="pdf" className="btn btn-primary">
+            PDF — распечатать
+          </button>
+          <button name="format" value="xlsx" className="btn">
+            Excel
+          </button>
+        </form>
+      </section>
     </div>
+  );
+}
+
+const MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+const shiftMonth = (m: string, n: number) => {
+  const d = new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1 + n, 1));
+  return d.toISOString().slice(0, 7);
+};
+
+// A month to pick the day from, instead of a long strip of dates (Алиям 17.12.2026): the number on a day is how many
+// orders are still to hand out then; days outside the season's pickup window are pale
+function Calendar({ month, day, today, perDay, from, to }: { month: string; day: string; today: string; perDay: Map<string, number>; from: string; to: string }) {
+  const first = `${month}-01`;
+  const lead = (new Date(`${first}T00:00:00Z`).getUTCDay() + 6) % 7; // Monday first
+  const days = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+  const cells = [...Array<null>(lead).fill(null), ...Array.from({ length: days }, (_, i) => addDays(first, i))];
+  const nav = "btn min-h-9 px-3";
+  return (
+    <section className="card space-y-2 p-3" aria-label="Календарь выдачи">
+      <div className="flex items-center justify-between gap-2">
+        <Link href={`/issue?month=${shiftMonth(month, -1)}&date=${day}`} className={nav} aria-label="Предыдущий месяц">
+          ‹
+        </Link>
+        <h2 className="text-base">
+          {MONTHS[Number(month.slice(5, 7)) - 1]} {month.slice(0, 4)}
+        </h2>
+        <Link href={`/issue?month=${shiftMonth(month, 1)}&date=${day}`} className={nav} aria-label="Следующий месяц">
+          ›
+        </Link>
+      </div>
+      <div className="grid grid-cols-7 gap-1 text-center">
+        {["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map((w) => (
+          <span key={w} className="text-xs text-muted">
+            {w}
+          </span>
+        ))}
+        {cells.map((d, i) =>
+          d ? (
+            <Link
+              key={d}
+              href={`/issue?date=${d}`}
+              aria-current={d === day ? "date" : undefined}
+              className={`flex min-h-12 flex-col items-center justify-center rounded-xl border tabular-nums ${
+                d === day ? "border-accent bg-accent text-white" : d === today ? "border-accent bg-white" : "border-line bg-white"
+              } ${d < from || d > to ? "opacity-50" : ""}`}
+            >
+              <span className="font-semibold">{Number(d.slice(8))}</span>
+              {perDay.get(d) ? <span className={`text-[11px] leading-none font-bold ${d === day ? "" : "text-up"}`}>{perDay.get(d)} зак.</span> : null}
+            </Link>
+          ) : (
+            <span key={`_${i}`} />
+          ),
+        )}
+      </div>
+    </section>
   );
 }

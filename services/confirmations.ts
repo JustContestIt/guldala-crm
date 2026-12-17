@@ -77,8 +77,8 @@ export const tellLater = (orderId: string) => later(() => tellClient(orderId));
 // WhatsApp (10.12.2026): only a step on an order the client already has, so they hear that the manager confirmed the
 // booking or took the money. A new order writes its `booking` itself (createSiteOrder) or the manager sends it from «Вручную»
 export async function notifyOnStatus(orderId: string, from: Status | null, to: Status) {
-  // «Заказ собран» when the order lands in «На выдачу» (Nikita 15.12.2026: the bot tells about pickup): WhatsApp, no letter
-  if (to === "ready" && from !== to) return later(() => tellClient(orderId, "ready"));
+  // «На выдаче» says nothing: the client is already there with the waybill (Алиям 17.12.2026; the 15.12 «Заказ собран» message is
+  // gone, its template stays on the order card)
   const created = from === null && to === "new";
   if (from === to || !(created || to === "confirmed" || to === "prepaid")) return;
   await later(async () => {

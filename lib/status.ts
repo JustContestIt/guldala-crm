@@ -17,7 +17,7 @@ export const STATUS_LABEL: Record<Status, string> = {
   new: "Заказ оформлен", // «Новый» is the inquiry without an order now (Алиям 16.12.2026)
   confirmed: "Бронь",
   prepaid: "Предоплачен",
-  ready: "Готов к выдаче",
+  ready: "На выдаче", // the client came and has the waybill; nothing is packed ahead (Алиям 17.12.2026)
   issued: "Выдан",
   expired: "Бронь истекла",
   cancelled: "Отменён",
@@ -27,8 +27,8 @@ export const STATUS_LABEL: Record<Status, string> = {
 export const STATUS_HINT: Record<Status, string> = {
   new: "Заказ с сайта или от бота. Товар ещё не отложен: проверьте наличие, согласуйте с клиентом и подтвердите.",
   confirmed: "Товар отложен. Выставьте счёт Kaspi на предоплату; деньги пришли — «Оплачено». Не оплатят в срок — бронь снимется сама.",
-  prepaid: "Предоплата получена или заказ без предоплаты. Соберите заказ к дню выдачи; остаток — до срока второй оплаты из настроек сезона, иначе при выдаче.",
-  ready: "Заказ собран и ждёт клиента. Забрал — «Выдать», остаток берём при выдаче.",
+  prepaid: "Предоплата получена или заказ без предоплаты. Остаток — до срока второй оплаты из настроек сезона, в любом случае до накладной. Получили остаток — «Остаток получен».",
+  ready: "Заказ оплачен, клиент получил накладную, склад собирает заказ при нём. Забрал цветы — «Выдать».",
   issued: "Клиент забрал заказ.",
   expired: "Предоплата не пришла в срок, товар вернулся в продажу. Можно возобновить по сегодняшней цене.",
   cancelled: "Отменён, товар вернулся в продажу.",
@@ -38,15 +38,12 @@ export const STATUS_HINT: Record<Status, string> = {
 export const DROP_LABEL: Partial<Record<Status, string>> = {
   confirmed: "Отпустите — подтвердить бронь",
   prepaid: "Отпустите — предоплата получена",
-  ready: "Отпустите — заказ собран",
+  ready: "Отпустите — клиент приехал, на выдачу",
   issued: "Отпустите — выдать клиенту",
+  cancelled: "Отпустите — отменить заказ",
 };
 
 export const ACTIVE: Status[] = ["new", "confirmed", "prepaid", "ready"];
-
-// The confirm question for an awaited payment: a Kaspi invoice Tatiana sent, or a card payment the client started on the site (spec §20)
-export const invoicePaidQ = (method: string, amount: string) =>
-  method === "online" ? `оплата картой ${amount} поступила?` : `счёт Kaspi ${amount} оплачен?`;
 
 // Statuses in which money can still be recorded against the order
 export const PAYABLE: Status[] = ["confirmed", "prepaid", "ready", "issued"];

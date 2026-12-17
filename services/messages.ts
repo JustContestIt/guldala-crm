@@ -16,7 +16,7 @@ export async function whatsappConversation(phone: string, patch: Partial<typeof 
   const chatId = phone.slice(1); // Wazzup wants digits only
   const [client] = await db
     .insert(clients)
-    .values({ phone, source: "inbound_message" })
+    .values({ phone, source: "inbound_message", clientType: "new" })
     .onConflictDoUpdate({ target: clients.phone, set: { phone } })
     .returning({ id: clients.id });
   const [conv] = await db

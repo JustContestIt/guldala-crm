@@ -4,12 +4,28 @@ import { useRef, useState, type ReactNode } from "react";
 
 // A button that opens its form in a native <dialog>: a bottom sheet on the phone, a centred box on a wide screen.
 // ActionForm closes the dialog once its action succeeds.
-export function Sheet({ label, title = label, className = "", children }: { label: string; title?: string; className?: string; children: ReactNode }) {
+// onOpen: after the dialog shows, e.g. to put «now» into a time field (the form was drawn when the page loaded)
+export function Sheet({
+  label,
+  title = label,
+  className = "",
+  onOpen,
+  children,
+}: {
+  label: string;
+  title?: string;
+  className?: string;
+  onOpen?: (d: HTMLDialogElement) => void;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const [round, setRound] = useState(0);
   return (
     <>
-      <button type="button" className={`btn ${className}`} onClick={() => ref.current?.showModal()}>
+      <button type="button" className={`btn ${className}`} onClick={() => {
+          ref.current?.showModal();
+          if (ref.current) onOpen?.(ref.current);
+        }}>
         {label}
       </button>
       <dialog

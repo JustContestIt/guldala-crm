@@ -14,6 +14,7 @@ export function computeQuote(a: {
   settings: SeasonSettings;
   today: string;
   pct: number;
+  manager?: boolean; // «Вручную»: any whole % (isValidPct)
   date: string | null;
   pickupFrom: string;
   pickupTo: string;
@@ -42,7 +43,7 @@ export function computeQuote(a: {
     storage: { days, fee: storageFee },
     total,
     prepayment: prepaymentAmount(total, a.pct),
-    problems: orderProblems({ lines: rows, settings: a.settings, pct: a.pct, pickupDate: a.date, pickupTime: null, pickupFrom: a.pickupFrom, pickupTo: a.pickupTo }),
+    problems: orderProblems({ lines: rows, settings: a.settings, pct: a.pct, manager: a.manager, pickupDate: a.date, pickupTime: null, pickupFrom: a.pickupFrom, pickupTo: a.pickupTo }),
     shortages: shortages(
       withColor.map((r) => ({ productId: r.productId!, name: r.name, qtyStems: r.qtyPacks * r.packSize, packSize: r.packSize })),
       new Map(a.products.map((p) => [p.id, p.freeStems])),

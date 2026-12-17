@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CHANNEL_STATE } from "@/integrations/messaging";
 import type { Status } from "@/lib/calc";
-import { almatyDay, dmhm, hm, num, numbered, prettyPhone } from "@/lib/format";
+import { almatyDay, dmhm, hm, num, numbered, prettyPhone, tenge } from "@/lib/format";
 import { currentSeason, stockTable } from "@/services/catalog";
 import { channelInfo, draftClients, waitingManager, wroteNoOrder } from "@/services/messages";
 import { orderList } from "@/services/orders";
@@ -21,8 +21,9 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       </p>
     );
   const statuses: Status[] = ["prepaid", "ready", ...(season.settings.issue_on_full_payment_allowed ? (["confirmed"] as const) : [])];
-  const [pickups, stock, channel, wrote, drafts, waiting] = await Promise.all([
+  const [pickups, fresh, stock, channel, wrote, drafts, waiting] = await Promise.all([
     orderList({ seasonId: season.id, statuses, q: "", pickupDate: almatyDay(new Date()) }),
+    orderList({ seasonId: season.id, statuses: ["new"], q: "" }),
     stockTable(season.id),
     channelInfo(),
     wroteNoOrder(season.id),
@@ -50,6 +51,29 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           {channel.state ? `${CHANNEL_STATE[channel.state] ?? channel.state} · ${dmhm(channel.stateAt!)}` : "статус неизвестен — проверьте в настройках"}
         </span>
       </Link>
+
+      {/* the red count over «Сегодня» = these requests + the chats below (Алиям 17.12.2026); confirmed → it leaves */}
+      {fresh.length > 0 && (
+        <section className="card space-y-2 border-warn bg-warn-bg">
+          <h2>Новые заявки: {fresh.length}</h2>
+          <p className="text-sm text-muted">С сайта и от бота, ждут проверки: подтвердите — заказ уйдёт в «Бронь».</p>
+          <ul className="divide-y divide-line text-sm">
+            {fresh.map((r) => (
+              <li key={r.id}>
+                <Link href={`/orders/${r.id}`} className="block py-2">
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span className="text-accent underline">{label(r)}</span>
+                    <span className="text-muted tabular-nums">{r.number}</span>
+                  </span>
+                  <span className="block text-muted">
+                    {r.bouquets ? `${r.bouquets} букет.` : `${r.packs} пач.`} · {tenge(r.total)} · {dmhm(r.createdAt)}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* the bot handed these chats over and keeps quiet there: until someone answers the client, nobody does (14.12.2026) */}
       {waiting.length > 0 && (

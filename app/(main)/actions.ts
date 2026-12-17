@@ -16,10 +16,22 @@ import { logged } from "@/services/journal";
 
 const actorOf = (u: User): o.Actor => ({ id: u.id, role: u.role });
 const reply = (r: { ok: boolean; error?: string }, ok: string): FormState => (r.ok ? (refresh(), { ok }) : { error: r.error });
-const METHODS = ["kaspi_invoice", "cash"] as const;
+const METHODS = ["kaspi_invoice", "cash", "bank_transfer"] as const;
+// the payment window (Алиям 17.12.2026): datetime-local in Almaty time, Kazakhstan is UTC+5 all year; empty = now
+const paidAtOf = (fd: FormData) => {
+  const v = str(fd, "paidAt", 20);
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v) ? new Date(`${v}:00+05:00`) : undefined;
+};
+// the receipt's file as the browser sent it (already shrunk there if a photo); type and size are checked in services/orders
+const receiptOf = async (fd: FormData): Promise<o.Receipt | null> => {
+  const f = fd.get("receipt");
+  if (!(f instanceof File) || !f.size) return null;
+  if (f.size > o.RECEIPT_MAX) return { name: f.name, type: f.type, data: Buffer.alloc(o.RECEIPT_MAX + 1) }; // refused there with the size text
+  return { name: f.name, type: f.type, data: Buffer.from(await f.arrayBuffer()) };
+};
 const noOrder: FormState = { error: "Заказ не найден" };
 // The texts say where the card went: they pop up over the board and «Выдача» after the card leaves (review 09.11.2026, К22)
-const CLOSED = "он в «Показать отменённые» на доске";
+const CLOSED = "он в колонке «Отменён» на доске";
 const movedIf = (before?: string, after?: keyof typeof STATUS_LABEL) => (after && after !== before ? `, заказ перемещён в «${STATUS_LABEL[after]}»` : "");
 
 // "id:packs,id:packs" from the lines editor
@@ -103,7 +115,7 @@ export const statusAction = logged("Статус заказа", async (_: FormSt
   const fn = { confirm: o.confirmOrder, resume: o.resumeOrder, ready: o.markReady }[op];
   return reply(
     await fn(id, actor),
-    { confirm: "Заказ подтверждён и перемещён в «Бронь»", resume: "Бронь возобновлена, заказ перемещён в «Бронь»", ready: "Заказ собран и перемещён в «Готов к выдаче»" }[op],
+    { confirm: "Заказ подтверждён и перемещён в «Бронь»", resume: "Бронь возобновлена, заказ перемещён в «Бронь»", ready: "Заказ перемещён в «На выдаче»" }[op],
   );
 });
 
@@ -131,7 +143,15 @@ export const paymentAction = logged("Оплата или счёт", async (_: Fo
   const before = await o.orderStatus(id);
   const r = await o.recordPayment(
     id,
-    { amount: int(fd, "amount"), method: oneOf(fd, "method", METHODS, "kaspi_invoice"), paid, invoiceRef: str(fd, "invoiceRef", 100), note: str(fd, "note", 300) },
+    {
+      amount: int(fd, "amount"),
+      method: oneOf(fd, "method", METHODS, "kaspi_invoice"),
+      paid,
+      invoiceRef: str(fd, "invoiceRef", 100),
+      note: str(fd, "note", 300),
+      paidAt: paidAtOf(fd),
+      receipt: paid ? await receiptOf(fd) : null,
+    },
     actor,
   );
   if (!paid) return reply(r, r.ok && r.invoiced ? "Счёт записан: ждём оплату, клиенту ушло сообщение в WhatsApp" : "Счёт записан, ожидается оплата");
@@ -145,8 +165,17 @@ export const invoiceAction = logged("Счёт Kaspi: оплачен или от�
   if (fd.get("op") === "cancel") return reply(await o.cancelInvoice(id, actor), "Счёт отменён");
   const orderId = await o.orderOfPayment(id);
   const before = orderId && (await o.orderStatus(orderId));
-  const r = await o.markInvoicePaid(id, actor);
+  const r = await o.markInvoicePaid(id, actor, { paidAt: paidAtOf(fd), receipt: await receiptOf(fd) });
   return reply(r, `Счёт оплачен${r.ok && orderId ? movedIf(before || undefined, await o.orderStatus(orderId)) : ""}`);
+});
+
+export const receiptAction = logged("Чек к оплате", async (_: FormState, fd: FormData): Promise<FormState> => {
+  const actor = actorOf(await requireUser());
+  const id = uuid(fd, "paymentId");
+  const receipt = await receiptOf(fd);
+  if (!id) return { error: "Платёж не найден" };
+  if (!receipt) return { error: "Выберите файл чека" };
+  return reply(await o.attachReceipt(id, receipt, actor), "Чек прикреплён");
 });
 
 // Full issue, or partial with packs:<itemId> fields (blank = 0) from the «Выдача» screen

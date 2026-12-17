@@ -11,7 +11,7 @@ describe.skipIf(!enabled)("orders service", async () => {
   const { db } = await import("@/db");
   const s = await import("@/db/schema");
   const o = await import("./orders");
-  const { sendMessage } = await import("./messages");
+  const { sendMessage, whatsappConversation } = await import("./messages");
   const { available } = await import("./catalog");
 
   let actor: { id: string; role: "owner" };
@@ -375,6 +375,70 @@ describe.skipIf(!enabled)("orders service", async () => {
 
     const inv = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 10 }], start: "invoice" }, null));
     expect(await o.openOnlinePayment(inv.id, "C", due)).toEqual({ ok: false, error: "Счёт Kaspi уже выставлен — оплатите его в приложении Kaspi" });
+  });
+
+  it("the manager's own % for one order: the prepayment and the rest follow, the price stays; the bot keeps the season's steps (17.12.2026)", async () => {
+    expect((await o.createOrder({ ...base, pct: 25, lines: [{ productId: pink, qtyPacks: 4 }] }, null)).ok).toBe(false); // the bot
+    const { id } = ok(await o.createOrder({ ...base, pct: 25, lines: [{ productId: pink, qtyPacks: 4 }], start: "hold" }, actor)); // 24 000 ₸
+    const view = async () => o.orderView((await o.orderCard(id))!);
+    expect(await view()).toMatchObject({ pct: 25, total: 24_000, prepayment: 6_000, balance: 24_000 });
+    expect((await o.setPrepaymentPct(id, 35, null)).ok).toBe(false);
+    expect((await o.setPrepaymentPct(id, 101, actor)).ok).toBe(false);
+    ok(await o.setPrepaymentPct(id, 35, actor));
+    expect(await view()).toMatchObject({ pct: 35, total: 24_000, prepayment: 8_400 });
+    ok(await o.recordPayment(id, { amount: 8_400, method: "cash", paid: true, invoiceRef: "", note: "" }, actor));
+    expect(await view()).toMatchObject({ paid: 8_400, balance: 15_600 });
+    expect(await statusOf(id)).toBe("prepaid");
+  });
+
+  it("a new client from the site, the bot or WhatsApp is «Новый»; a type the manager set stays (17.12.2026)", async () => {
+    const typeOf = async (phone: string) => (await db.select().from(s.clients).where(eq(s.clients.phone, phone)))[0].clientType;
+    ok(await o.createOrder({ ...base, phone: "+77770000011", lines: [{ productId: pink, qtyPacks: 4 }], createdBy: "client" }, null));
+    expect(await typeOf("+77770000011")).toBe("new");
+    await whatsappConversation("+77770000012");
+    expect(await typeOf("+77770000012")).toBe("new");
+    ok(await o.createOrder({ ...base, phone: "+77770000012", lines: [{ productId: pink, qtyPacks: 4 }], clientType: "reseller" }, actor)); // «Вручную»
+    ok(await o.createOrder({ ...base, phone: "+77770000012", lines: [{ productId: pink, qtyPacks: 4 }] }, null)); // then the bot
+    expect(await typeOf("+77770000012")).toBe("reseller");
+  });
+
+  it("the payment window: when the money came, how, the receipt; «На выдаче» only paid in full (17.12.2026)", async () => {
+    const { id } = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 4 }], start: "hold" }, actor)); // 24 000 ₸, 40 % = 9 600
+    const at = new Date("2026-12-15T09:30:00Z");
+    const pdf = { name: "kaspi.pdf", type: "application/pdf", data: Buffer.from("%PDF-1.4 test") };
+    const pay = { amount: 9_600, method: "bank_transfer" as const, paid: true, invoiceRef: "", note: "" };
+    expect((await o.recordPayment(id, { ...pay, paidAt: new Date(Date.now() + 3_600_000) }, actor)).ok).toBe(false); // ahead of now
+    expect((await o.recordPayment(id, { ...pay, receipt: { name: "x.svg", type: "image/svg+xml", data: Buffer.from("<svg/>") } }, actor)).ok).toBe(false);
+    ok(await o.recordPayment(id, { ...pay, paidAt: at, receipt: pdf }, actor));
+    let card = (await o.orderCard(id))!;
+    const [pre] = card.payments;
+    expect(pre).toMatchObject({ method: "bank_transfer", paidAt: at });
+    expect(card.receipts.has(pre.id)).toBe(true);
+    expect(await o.receiptFile(pre.id)).toMatchObject({ name: "kaspi.pdf", type: "application/pdf", orderId: id });
+    expect(await statusOf(id)).toBe("prepaid");
+    expect((await o.markReady(id, actor)).ok).toBe(false); // 14 400 still owed: the waybill waits
+    // the balance as a Kaspi invoice, closed with its time and a photo of the receipt
+    ok(await o.recordPayment(id, { amount: 14_400, method: "kaspi_invoice", paid: false, invoiceRef: "K9", note: "" }, actor));
+    const inv = (await o.orderCard(id))!.payments.find((p) => p.status === "pending")!;
+    ok(await o.markInvoicePaid(inv.id, actor, { paidAt: at, receipt: { name: "чек.jpg", type: "image/jpeg", data: Buffer.from([0xff, 0xd8, 0xff]) } }));
+    card = (await o.orderCard(id))!;
+    expect(card.money.balance).toBe(0);
+    expect(card.receipts.size).toBe(2);
+    ok(await o.markReady(id, actor));
+    expect(await statusOf(id)).toBe("ready");
+    // the receipt came later or was the wrong one: attached again, replaced
+    ok(await o.attachReceipt(pre.id, { name: "new.png", type: "image/png", data: Buffer.from([0x89, 0x50]) }, actor));
+    expect((await o.receiptFile(pre.id))?.name).toBe("new.png");
+  });
+
+  it("the register of issued orders holds those handed out on the days asked (17.12.2026)", async () => {
+    const { id } = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 4 }], start: "hold" }, actor));
+    ok(await o.recordPayment(id, { amount: 9_600, method: "cash", paid: true, invoiceRef: "", note: "" }, actor));
+    ok(await o.issueOrder(id, "cash", actor));
+    const today = almatyDay(new Date());
+    const number = (await o.orderCard(id))!.order.number;
+    expect((await o.issuedBetween(today, today)).map((r) => [r.number, r.total])).toEqual([[number, 24_000]]);
+    expect(await o.issuedBetween(addDays(today, 1), addDays(today, 2))).toEqual([]);
   });
 
   it("a booking keeps the grid of its day for any prepayment % (К28)", async () => {

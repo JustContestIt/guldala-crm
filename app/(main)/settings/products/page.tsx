@@ -27,7 +27,7 @@ const FILTER: Record<string, { label: string; st: Status[] }> = {
   "": { label: "Все", st: ["confirmed", "prepaid", "ready"] },
   confirmed: { label: "Бронь", st: ["confirmed"] },
   prepaid: { label: "Оплачено", st: ["prepaid"] },
-  ready: { label: "Готов к выдаче", st: ["ready"] },
+  ready: { label: "На выдаче", st: ["ready"] },
 };
 const chip = (on: boolean) => `shrink-0 rounded-full border px-3 py-1.5 text-sm ${on ? "border-accent bg-accent text-white" : "border-line bg-white"}`;
 
@@ -124,8 +124,8 @@ function ProductItem({ p, s, hs, season, next }: { p: Product; s: Stock; hs: Hol
             {(
               [
                 ["Всего", total(s)],
-                ["В брони", stemsOf(hs, ["confirmed"])],
-                ["Оплачено", stemsOf(hs, ["prepaid", "ready"])],
+                ["Забронировано", stemsOf(hs, ["confirmed"])],
+                ["Продано", stemsOf(hs, ["prepaid", "ready"])],
                 ["Выдано", s.issued],
                 ["Свободно", Math.max(0, s.available)],
               ] as const
@@ -249,6 +249,30 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
             он в заказах, и сможете изменить его, цвет, тип или количество. Сайт показывает сорт в его цвете, заказ берёт штуки с этого товара. Цена —
             по сетке сезона для типа.
           </p>
+
+          {season && (
+            // the whole stock in one line (Алиям 17.12.2026), the same five numbers as under each variety; in flowers
+            <section className="card space-y-2" aria-label="Все тюльпаны">
+              <h2>Все тюльпаны</h2>
+              <dl className="grid grid-cols-2 gap-2 text-center sm:grid-cols-5">
+                {(
+                  [
+                    ["Всего", rows.reduce((a, r) => a + total(r), 0), "Посажено и поправлено на складе"],
+                    ["Забронировано", stemsOf(held, ["confirmed"]), "В «Бронь», предоплаты ещё нет"],
+                    ["Продано", stemsOf(held, ["prepaid", "ready"]), "Предоплата или вся оплата получена, ещё не забрали"],
+                    ["Выдано", rows.reduce((a, r) => a + r.issued, 0), "Клиенты забрали"],
+                    ["Свободно", rows.reduce((a, r) => a + Math.max(0, r.available), 0), "Можно продавать"],
+                  ] as const
+                ).map(([k, v, hint]) => (
+                  <div key={k} className={`rounded-xl px-2 py-2 ${k === "Свободно" ? "bg-mint text-accent-dark" : "bg-surface"}`} title={hint}>
+                    <dt className="text-xs text-muted">{k}</dt>
+                    <dd className="text-xl font-bold tabular-nums">{num(v)}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="text-xs text-muted">В штуках, по всем сортам. «Новый» и «Заказ оформлен» товар не держат.</p>
+            </section>
+          )}
 
           {season && (
             // review 09.11.2026, К9: «количество цветков в пачке изменяемое»

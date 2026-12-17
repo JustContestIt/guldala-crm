@@ -2,10 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, type ReactNode } from "react";
-import { cancelAction, invoiceAction, issueAction, paymentAction, statusAction } from "@/app/(main)/actions";
+import { cancelAction, issueAction, statusAction } from "@/app/(main)/actions";
 import type { FormState } from "@/lib/form";
-import { tenge } from "@/lib/format";
-import { canMove, invoicePaidQ } from "@/lib/status";
+import { canMove } from "@/lib/status";
 import { toast } from "./Toaster";
 import type { Status } from "@/lib/calc";
 
@@ -30,8 +29,17 @@ export function DragBoard({ ready, children }: { ready: boolean; children: React
     let raf = 0;
 
     const cols = () => [...root.querySelectorAll<HTMLElement>("[data-col]")];
-    // expired is the system's move only; ready only when the season uses it
-    const allowed = (from: Status, to: Status) => to !== from && to !== "expired" && (to !== "ready" || ready) && canMove(from, to);
+    const wide = () => root.querySelector<HTMLElement>("[data-wide]");
+    // the card's payment window (components/PayForm): a drop on «Предоплачен» / «Полностью оплачен» opens it
+    const payButton = (el: HTMLElement) => el.querySelector<HTMLButtonElement>("[data-pay] > button");
+    // expired is the system's move only; ready only when the season uses it, and only paid in full (Алиям 17.12.2026);
+    // «Полностью оплачен» is a column, not a status: the balance paid through the window
+    const allowed = (el: HTMLElement, from: Status, to: string) => {
+      const owes = Number(el.dataset.balance) > 0;
+      if (to === "paid") return (from === "confirmed" || from === "prepaid") && owes && !!payButton(el);
+      if (to === "ready" && (!ready || owes)) return false;
+      return to !== from && to !== "expired" && canMove(from, to as Status);
+    };
 
     const start = (el: HTMLElement, x: number, y: number) => {
       const r = el.getBoundingClientRect();
@@ -44,19 +52,21 @@ export function DragBoard({ ready, children }: { ready: boolean; children: React
       el.style.opacity = "0.35";
       const status = el.dataset.status as Status;
       drag = { el, id: el.dataset.card!, status, ghost, dx: x - r.left, dy: y - r.top, x, y, over: null };
-      for (const c of cols()) if (allowed(status, c.dataset.col as Status)) c.dataset.drop = "";
+      for (const c of cols()) if (allowed(el, status, c.dataset.col ?? "")) c.dataset.drop = "";
       document.body.style.userSelect = "none";
       navigator.vibrate?.(15);
       raf = requestAnimationFrame(tick);
     };
 
-    // follow the finger; scroll the page when the finger nears the top or the bottom bar
+    // follow the finger; scroll the page when the finger nears the top or the bottom bar, the board near a side
     const tick = () => {
       if (!drag) return;
       const edge = 90;
       const still = drag.over?.dataset.col === "cancelled"; // the cancel zone is fixed: don't scroll the page away under it
       if (!still && drag.y < edge) window.scrollBy(0, -12);
       else if (!still && drag.y > window.innerHeight - edge - 56) window.scrollBy(0, 12);
+      if (drag.x < edge) wide()?.scrollBy(-16, 0);
+      else if (drag.x > window.innerWidth - edge) wide()?.scrollBy(16, 0);
       move(drag.x, drag.y);
       raf = requestAnimationFrame(tick);
     };
@@ -92,7 +102,7 @@ export function DragBoard({ ready, children }: { ready: boolean; children: React
       }
       swallowClick = true; // the click that ends a drag must not open the order
       setTimeout(() => (swallowClick = false), 400);
-      if (drop && d.over) void act(d.el, d.id, d.status, d.over.dataset.col as Status);
+      if (drop && d.over) void act(d.el, d.id, d.status, d.over.dataset.col ?? "");
     };
 
     const run = async (action: (s: FormState, fd: FormData) => Promise<FormState>, fields: Record<string, string>) => {
@@ -105,15 +115,20 @@ export function DragBoard({ ready, children }: { ready: boolean; children: React
     };
 
     // the drop = the button of that transition (same actions, same checks, same journal)
-    const act = async (el: HTMLElement, id: string, from: Status, to: Status) => {
+    const act = async (el: HTMLElement, id: string, from: Status, to: string) => {
       const n = el.dataset.number ?? "";
       if (to === "confirmed") return run(statusAction, { id, op: from === "expired" ? "resume" : "confirm" });
       if (to === "ready") return run(statusAction, { id, op: "ready" });
-      if (to === "prepaid") {
-        const inv = el.dataset.invoice;
-        if (inv) return confirm(`${n}: ${invoicePaidQ(el.dataset.invoiceMethod ?? "", tenge(Number(el.dataset.invoiceAmount)))}`) && run(invoiceAction, { paymentId: inv });
-        const due = el.dataset.due ?? "0";
-        return confirm(`${n}: предоплата ${tenge(Number(due))} по Kaspi получена?`) && run(paymentAction, { id, amount: due, method: "kaspi_invoice" });
+      if (to === "prepaid" || to === "paid") {
+        // the payment window: sum, method, time, receipt (Алиям 17.12.2026); onto «Полностью оплачен» it asks the whole balance
+        const b = payButton(el);
+        if (!b) return router.push(`/orders/${id}`);
+        swallowClick = false; // this click is ours; the browser's own click after the drop still gets swallowed
+        b.click();
+        swallowClick = true;
+        const sum = b.parentElement?.querySelector<HTMLInputElement>("dialog input[name=amount]");
+        if (sum && to === "paid") sum.value = el.dataset.balance ?? sum.value;
+        return;
       }
       if (to === "issued") {
         if (Number(el.dataset.balance) > 0) return router.push(`/orders/${id}`); // cash or Kaspi for the balance — chosen there
@@ -128,7 +143,7 @@ export function DragBoard({ ready, children }: { ready: boolean; children: React
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0 || drag) return;
       const t = e.target as HTMLElement;
-      if (t.closest("button, input, select, textarea")) return; // the card's own buttons stay buttons
+      if (t.closest("button, input, select, textarea, label, dialog")) return; // the card's own buttons and its open payment window
       const el = t.closest<HTMLElement>("[data-card]");
       if (!el || !root.contains(el)) return;
       const mouse = e.pointerType === "mouse";
@@ -183,5 +198,82 @@ export function DragBoard({ ready, children }: { ready: boolean; children: React
     };
   }, [ready, router]);
 
-  return <div ref={box}>{children}</div>;
+  // On a laptop the columns are wider than the screen and the board's own scrollbar is under the longest column, so a
+  // mouse can't reach «Выдан» (Алиям 17.12.2026): a copy of that scrollbar stays at the bottom of the screen, above the nav
+  // Scrolled down a long column, the columns' names stay over the top of the screen (Nikita 17.12.2026)
+  const bar = useRef<HTMLDivElement>(null);
+  const head = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const board = box.current!.querySelector<HTMLElement>("[data-wide]");
+    const b = bar.current!;
+    const h = head.current!;
+    if (!board) return;
+    const wideScreen = matchMedia("(min-width: 64rem)"); // lg: columns side by side; the phone has a row per column
+    const fit = () => {
+      (b.firstElementChild as HTMLElement).style.width = `${board.scrollWidth}px`;
+      b.hidden = board.scrollWidth <= board.clientWidth; // the phone's rows, or a screen wide enough for every column
+    };
+    const names = () => {
+      const at = board.getBoundingClientRect();
+      const inner = h.firstElementChild as HTMLElement;
+      inner.style.width = `${board.scrollWidth}px`;
+      inner.replaceChildren(
+        ...[...board.querySelectorAll<HTMLElement>(":scope > section")].map((s) => {
+          const r = s.getBoundingClientRect();
+          const d = document.createElement("div");
+          d.className = "absolute inset-y-1 flex items-center truncate rounded-xl border border-line bg-white px-3 text-sm font-semibold shadow-sm";
+          d.style.left = `${r.left - at.left + board.scrollLeft}px`;
+          d.style.width = `${r.width}px`;
+          d.textContent = s.querySelector("h2")?.textContent ?? "";
+          return d;
+        }),
+      );
+      h.scrollLeft = board.scrollLeft;
+    };
+    const onPage = () => {
+      const r = board.getBoundingClientRect();
+      const show = wideScreen.matches && r.top < 0 && r.bottom > 160;
+      if (show && h.hidden) names();
+      h.hidden = !show;
+    };
+    const toBar = () => {
+      if (b.scrollLeft !== board.scrollLeft) b.scrollLeft = board.scrollLeft;
+      h.scrollLeft = board.scrollLeft;
+    };
+    const toBoard = () => {
+      if (board.scrollLeft !== b.scrollLeft) board.scrollLeft = b.scrollLeft;
+    };
+    const ro = new ResizeObserver(() => {
+      fit();
+      if (!h.hidden) names(); // a card moved: the counts in the names changed
+    });
+    ro.observe(board);
+    board.addEventListener("scroll", toBar, { passive: true });
+    b.addEventListener("scroll", toBoard, { passive: true });
+    window.addEventListener("scroll", onPage, { passive: true });
+    return () => {
+      ro.disconnect();
+      board.removeEventListener("scroll", toBar);
+      b.removeEventListener("scroll", toBoard);
+      window.removeEventListener("scroll", onPage);
+    };
+  }, []);
+
+  return (
+    <div ref={box}>
+      {/* no room of its own (-mb): it only shows once the board's own headers are above the screen */}
+      <div ref={head} hidden aria-hidden="true" className="pointer-events-none sticky top-0 z-20 -mb-11 h-11 overflow-hidden bg-surface/90 backdrop-blur-sm">
+        <div className="relative h-full" />
+      </div>
+      {children}
+      <div
+        ref={bar}
+        hidden
+        aria-hidden="true"
+        className="bar-scrollbar sticky bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))] z-10 overflow-x-auto border-t border-line bg-surface"
+      >
+        <div className="h-px" />
+      </div>
+    </div>
+  );
 }

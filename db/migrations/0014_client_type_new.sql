@@ -1,0 +1,1 @@
+ALTER TYPE "public"."client_type" ADD VALUE 'new' BEFORE 'flower_shop';

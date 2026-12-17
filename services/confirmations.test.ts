@@ -150,7 +150,7 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
     expect(sent[0][1]).toMatch(new RegExp(`^Напоминаем по заказу ${soon.number}: бронь держится до [^]*Предоплата 9\\s600\\s₸`));
   });
 
-  it("the day before pickup, the rest before the season's day, «Заказ собран» on «На выдачу»: once each", async () => {
+  it("the day before pickup, the rest before the season's day: once each; nothing on «На выдаче»", async () => {
     // days around today in Almaty: the journal of messages is written with the real time
     const day = (n: number) => almatyDay(new Date(Date.now() + n * 86_400_000));
     const at = (n: number, hhmm: string) => new Date(`${day(n)}T${hhmm}:00+05:00`);
@@ -186,8 +186,8 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
     expect(rest).toMatch(new RegExp(`^Напоминаем по заказу ${owes.number}: остаток оплаты \\*14\\s400\\s₸\\*, до \\d\\d\\.\\d\\d\\.\\d{4}, не позже`));
 
     expect((await o.markReady(paid.id, actor)).ok).toBe(true);
-    expect((await o.markReady(paid.id, actor)).ok).toBe(false); // already there: no second message
-    expect(await kinds()).toEqual(["pickup_reminder", "pickup_reminder", "balance_reminder", "ready"]);
+    expect((await o.markReady(paid.id, actor)).ok).toBe(false); // already there
+    expect(await kinds()).toEqual(["pickup_reminder", "pickup_reminder", "balance_reminder"]); // the client is at the counter: no message
   });
 
   it("«Бронь снята» once after a booking runs out, in the daytime, within a day; not to who booked again", async () => {

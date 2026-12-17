@@ -123,7 +123,7 @@ export function orderText(key: OrderTemplate, o: OrderView): string {
         o.bouquets ? `• Букеты: ${o.bouquets.count} шт, ${recipe(o.lines)}` : o.lines.map((l) => `• ${l.name}: ${l.qtyPacks} пач.`).join("\n"),
         o.balance > 0 ? `К доплате: *${tenge(o.balance)}*, наличными или Kaspi.${byCard(o)}` : "Заказ оплачен полностью.",
       ].join("\n\n");
-    // goes by itself when the order lands in «На выдачу» (Nikita 15.12.2026), maybe days ahead: so with its day
+    // by hand from the order card (it went by itself on «На выдаче» 15–17.12.2026), maybe days ahead: so with its day
     case "ready":
       return `Заказ ${o.number} собран и ждёт вас${pickup ? ` ${pickup}` : ""}: ${short(o)}. ${toPay(o.balance)}. Выдача ${o.pickupHours}, ${PLACE}.`;
     // goes by itself after the booking runs out (Nikita 15.12.2026): the client is asked to book again, the bot takes the answer
@@ -136,12 +136,13 @@ export function orderText(key: OrderTemplate, o: OrderView): string {
 export const seasonOpenText = (year: string, took: string) =>
   `Здравствуйте! Guldala Tulpan открыли приём заказов на сезон ${year}. Сейчас цена ниже — чем позже заказ, тем дороже. В прошлом сезоне вы брали ${took}. Посчитать на этот год?`;
 
-// The bot's first words in a chat, word for word (Nikita, 26.10.2026): set before the model's own answer
+// The bot's first words in a chat, word for word (Nikita, 26.10.2026): set before the model's own answer. Last season's clients
+// ask for Татьяна: they hear who works with them now (Алиям 17.12.2026)
 export const BOT_GREETING =
-  "Здравствуйте! Это Guldala.tulpan, теплица голландских тюльпанов под Алматы.\n\nЗдесь можно узнать цены и наличие сортов, оформить или изменить заказ, задать вопрос об оплате и вывозе. Мы постараемся вам помочь.";
+  "Здравствуйте! Это Guldala.tulpan, теплица голландских тюльпанов под Алматы. В этом сезоне с вами работает наш менеджер Гульзира.\n\nЗдесь можно узнать цены и наличие сортов, оформить или изменить заказ, задать вопрос об оплате и вывозе. Мы постараемся вам помочь.";
 // the same for a client who writes in Kazakh (Алиям 14.12.2026: one language in an answer); check with a native speaker
 export const BOT_GREETING_KZ =
-  "Сәлеметсіз бе! Бұл Guldala.tulpan, Алматы маңындағы голланд қызғалдақтарының жылыжайы.\n\nМұнда сорттардың бағасы мен қолда барын біліп, тапсырыс беріп немесе оны өзгертіп, төлем мен алып кету туралы сұрақ қоюға болады. Сізге көмектесуге тырысамыз.";
+  "Сәлеметсіз бе! Бұл Guldala.tulpan, Алматы маңындағы голланд қызғалдақтарының жылыжайы. Бұл маусымда сізбен біздің менеджер Гүлзира жұмыс істейді.\n\nМұнда сорттардың бағасы мен қолда барын біліп, тапсырыс беріп немесе оны өзгертіп, төлем мен алып кету туралы сұрақ қоюға болады. Сізге көмектесуге тырысамыз.";
 
 // Broadcast text for one client: «Здравствуйте, {имя}!» → «Здравствуйте, Айгуль!», or «Здравствуйте!» when the name is unknown
 export const BROADCAST_VARS = ["{имя}", "{магазин}"] as const;

@@ -1,20 +1,38 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { createOrderAction } from "@/app/(main)/actions";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { LinesEditor } from "@/components/LinesEditor";
 import { Field } from "@/components/ui";
-import { prepaymentAmount, shortages, type Rule } from "@/lib/calc";
-import { dm, normalizePhone, num, numbered, tenge } from "@/lib/format";
+import { isValidPct, prepaymentAmount, shortages, type Rule } from "@/lib/calc";
+import { dm, dmhm, normalizePhone, num, numbered, prettyPhone, tenge } from "@/lib/format";
 import { computeQuote, type LineState, type ProductOpt } from "@/lib/quote";
 import { balanceDue, hoursFor, negotiableFrom, pctOptions, prepayDiscountTerms, whiteOver, type SeasonSettings } from "@/lib/settings";
 
 type Client = { phone: string; name: string; company: string | null; email: string | null; clientType: string };
 
-// What is typed survives leaving the screen (Алиям 14.12.2026): kept in this browser until the order is created or
-// «Начать заново»
-const DRAFT = "guldala-quote-draft";
+// What is typed survives leaving the screen (Алиям 14.12.2026), as one of the drafts under «Черновики» (Алиям 17.12.2026):
+// kept in this browser by id until the order is created or the draft is deleted
+const DRAFTS = "guldala-quote-drafts";
+const OLD = "guldala-quote-draft"; // the single draft of 14–17.12.2026, listed until it is opened or deleted
+const CUR = "guldala-quote-current"; // this tab's draft id: «Заказ создан» deletes it
+type Saved = Record<string, { at: number; d: Partial<Draft> }>;
+function readDrafts(): Saved {
+  let all: Saved = {};
+  try {
+    all = JSON.parse(localStorage.getItem(DRAFTS) || "{}") ?? {};
+  } catch {} // broken drafts are no drafts
+  try {
+    const old = localStorage.getItem(OLD);
+    if (old && !all.old) all.old = { at: 0, d: JSON.parse(old) };
+  } catch {}
+  return all;
+}
+function writeDrafts(all: Saved) {
+  localStorage.setItem(DRAFTS, JSON.stringify(all));
+  localStorage.removeItem(OLD);
+}
 const EXTRA = { time: "", method: "self_pickup", channel: "whatsapp", commentClient: "", commentInternal: "" };
 // corporate bouquets (Nikita 15.12.2026): how many, the agreed price of one, one bouquet's varieties with their flowers
 type Bouquets = { count: number; price: number; lines: { key: string; stems: number }[] };
@@ -41,32 +59,98 @@ type Props = {
   clients: Client[];
   types: Record<string, string>; // CLIENT_TYPES: «Цветочный магазин»…
   phone: string;
+  draft: string; // ?draft=: the draft opened from «Черновики»
 };
 
 const noSubscribe = () => () => {};
-// The draft is only in this browser, so the form is drawn there, once it is read (the server sends nothing for it).
-// A draft for another client (a client card's «+ Заказ» with ?phone=) is not restored: the new order replaces it
+// The drafts are only in this browser, so the form is drawn there (the server sends nothing for it)
 export function Calculator(p: Props) {
-  const raw = useSyncExternalStore(noSubscribe, () => localStorage.getItem(DRAFT) ?? "", () => null);
-  if (raw === null) return null;
-  let d: Partial<Draft> | null = null;
-  try {
-    d = JSON.parse(raw || "null");
-  } catch {} // a broken draft is no draft
-  const mine = !!d && (!p.phone || normalizePhone(d.c?.phone ?? "") === normalizePhone(p.phone));
-  return <Form {...p} draft={mine ? d : null} />;
+  const browser = useSyncExternalStore(noSubscribe, () => true, () => false);
+  return browser ? <Drafts {...p} /> : null;
+}
+
+// «Черновики · N» above the form; the form is a new draft, or the one opened from the list (?draft=)
+function Drafts(p: Props) {
+  const [all, setAll] = useState(readDrafts);
+  const [id] = useState(() => (p.draft && all[p.draft] ? p.draft : Date.now().toString(36) + Math.random().toString(36).slice(2, 6)));
+  const [initial] = useState(() => all[id] ?? null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => sessionStorage.setItem(CUR, id), [id]);
+  const save = useCallback(
+    (d: Partial<Draft>) =>
+      setAll((prev) => {
+        const n = { ...prev, [id]: { at: Date.now(), d } };
+        writeDrafts(n);
+        return n;
+      }),
+    [id],
+  );
+  const remove = (x: string) => {
+    const n = { ...all };
+    delete n[x];
+    writeDrafts(n);
+    setAll(n);
+    if (x === id) location.replace("/quote");
+  };
+  const list = Object.entries(all).sort(([, a], [, b]) => b.at - a.at);
+  return (
+    <>
+      {list.length > 0 && (
+        <section className="card space-y-2">
+          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex min-h-10 w-full items-center justify-between font-semibold">
+            Черновики · {list.length}
+            <span aria-hidden="true" className="text-muted">
+              {open ? "▲" : "▼"}
+            </span>
+          </button>
+          {open && (
+            <>
+              <ul className="divide-y divide-line">
+                {list.map(([x, { at, d }]) => {
+                  const who = [d.c?.company, d.c?.name].filter(Boolean).join(" · ") || (d.c?.phone ? prettyPhone(normalizePhone(d.c.phone) ?? d.c.phone) : "Без клиента");
+                  const what = d.kind === "bouquets" ? `${d.bq?.count ?? 0} букет.` : `${(d.lines ?? []).reduce((a, l) => a + (l.packs || 0), 0)} пач.`;
+                  return (
+                    <li key={x} className="flex items-center gap-2 py-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-semibold">{who}</p>
+                        <p className="text-sm text-muted tabular-nums">{[what, at > 0 && dmhm(new Date(at))].filter(Boolean).join(" · ")}</p>
+                      </div>
+                      {x === id ? (
+                        <span className="text-sm text-accent">открыт</span>
+                      ) : (
+                        // a full load: the form starts over from that draft
+                        <a href={`/quote?draft=${x}`} className="btn min-h-9 text-xs">
+                          Открыть
+                        </a>
+                      )}
+                      <button type="button" onClick={() => confirm(`Удалить черновик: ${who}?`) && remove(x)} className="btn min-h-9 text-xs">
+                        Удалить
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="text-xs text-muted">Черновики хранятся в этом браузере: на другом телефоне или компьютере их не видно. Заказ создан — его черновик удаляется сам.</p>
+            </>
+          )}
+        </section>
+      )}
+      <Form {...p} draft={initial?.d ?? null} at={initial?.at ?? 0} onSave={save} onDelete={() => remove(id)} />
+    </>
+  );
 }
 
 // «Вручную»: the price as Tatiana types, then one of the three ways to book it (review 09.11.2026, К28).
 // Controlled only where the screen reacts while typing: phone → known client, lines / % / date → price and hours
-function Form({ draft: d, ...p }: Props & { draft: Partial<Draft> | null }) {
+function Form({ draft: d, at, onSave, onDelete, ...p }: Omit<Props, "draft"> & { draft: Partial<Draft> | null; at: number; onSave: (d: Draft) => void; onDelete: () => void }) {
   const s = p.settings;
   const [lines, setLines] = useState<LineState[]>(() => {
     const keys = new Set(["classic", "double", ...p.products.map((x) => x.id)]);
     const kept = (d?.lines ?? []).filter((l) => keys.has(l.key)); // a product taken off the Склад since is dropped
     return kept.length ? kept : [{ key: "classic", packs: Math.ceil(s.min_order_stems / s.pack_size) }];
   });
-  const [pct, setPct] = useState(d?.pct !== undefined && pctOptions(s).includes(d.pct) ? d.pct : s.prepayment_min_pct);
+  const [pct, setPct] = useState(d?.pct !== undefined && isValidPct(d.pct, s, true) ? d.pct : s.prepayment_min_pct);
+  const [own, setOwn] = useState(pctOptions(s).includes(pct) ? "" : String(pct)); // «Свой %»: what is typed, maybe half-typed
   const [date, setDate] = useState(d?.date ?? "");
   const [pay, setPay] = useState<"paid" | "invoice">(d?.pay === "invoice" ? "invoice" : "paid");
   const [c, setC] = useState(() => ({ phone: p.phone, name: "", company: "", email: "", clientType: "flower_shop", ...fill(p.clients, p.phone), ...d?.c }));
@@ -83,15 +167,11 @@ function Form({ draft: d, ...p }: Props & { draft: Partial<Draft> | null }) {
   const now = JSON.stringify({ kind, bq, lines, pct, date, pay, c, legal, kaspiOther, kaspi, x } satisfies Draft);
   const [blank] = useState(now); // the form as it opened: untouched, it writes nothing (another client's draft stays)
   useEffect(() => {
-    if (now !== blank) localStorage.setItem(DRAFT, now);
-  }, [now, blank]);
-  const clear = () => {
-    localStorage.removeItem(DRAFT);
-    location.replace(p.phone ? `/quote?phone=${encodeURIComponent(p.phone)}` : "/quote");
-  };
+    if (now !== blank) onSave(JSON.parse(now));
+  }, [now, blank, onSave]);
   const known = p.clients.some((x) => x.phone === normalizePhone(c.phone));
   const onPhone = (phone: string) => setC((x) => ({ ...x, phone, ...fill(p.clients, phone, x) }));
-  const q = computeQuote({ ...p, lines, pct, date: date || null });
+  const q = computeQuote({ ...p, lines, pct, manager: true, date: date || null });
   const bouquets = kind === "bouquets";
   const byId = new Map(p.products.map((x) => [x.id, x]));
   const total = bouquets ? bq.count * bq.price : q.total;
@@ -151,9 +231,9 @@ function Form({ draft: d, ...p }: Props & { draft: Partial<Draft> | null }) {
 
         {d && (
           <p className="flex items-center justify-between gap-3 rounded-xl bg-mint px-3 py-2 text-sm text-accent-dark">
-            Незаконченный заказ восстановлен
-            <button type="button" onClick={clear} className="btn min-h-9 shrink-0 text-xs">
-              Начать заново
+            {at > 0 ? `Черновик от ${dmhm(new Date(at))}` : "Черновик"}
+            <button type="button" onClick={() => confirm("Удалить этот черновик?") && onDelete()} className="btn min-h-9 shrink-0 text-xs">
+              Удалить черновик
             </button>
           </p>
         )}
@@ -286,7 +366,10 @@ function Form({ draft: d, ...p }: Props & { draft: Partial<Draft> | null }) {
                 <button
                   key={v}
                   type="button"
-                  onClick={() => setPct(v)}
+                  onClick={() => {
+                    setPct(v);
+                    setOwn("");
+                  }}
                   aria-pressed={v === pct}
                   className={`btn min-h-10 min-w-0 px-0 text-xs ${v === 0 ? "col-span-7" : ""} ${v === pct ? "btn-primary" : ""}`}
                 >
@@ -294,6 +377,26 @@ function Form({ draft: d, ...p }: Props & { draft: Partial<Draft> | null }) {
                 </button>
               ))}
             </div>
+            {/* any whole % for this order, e.g. 25 (Алиям 17.12.2026) */}
+            <label className="mt-2 flex items-center gap-2 text-sm">
+              <span className="text-muted">Свой процент</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={100}
+                step={1}
+                value={own}
+                placeholder="%"
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setOwn(v);
+                  if (v !== "" && isValidPct(Number(v), s, true)) setPct(Number(v));
+                }}
+                aria-invalid={own !== "" && !isValidPct(Number(own), s, true)}
+                className="input min-h-10 w-20 aria-invalid:border-up"
+              />
+            </label>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Дата выдачи">
@@ -537,8 +640,15 @@ function fill(list: Client[], phone: string, now?: { name: string; company: stri
   };
 }
 
-// On the «Заказ создан» screen: the order is made, its draft goes
+// On the «Заказ создан» screen: the order is made, this tab's draft goes
 export function DraftDone() {
-  useEffect(() => localStorage.removeItem(DRAFT), []);
+  useEffect(() => {
+    const id = sessionStorage.getItem(CUR);
+    if (!id) return;
+    const all = readDrafts();
+    delete all[id];
+    writeDrafts(all);
+    sessionStorage.removeItem(CUR);
+  }, []);
   return null;
 }

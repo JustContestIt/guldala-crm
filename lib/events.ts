@@ -20,7 +20,8 @@ export function describeEvent(e: Ev): string {
         p.status === "pending" && p.method === "online"
           ? "Клиент перешёл к оплате" // the link from the site (spec §20); the callback brings «Оплата»
           : ({ paid: "Оплата", pending: "Выставлен счёт", cancelled: "Отменён счёт" }[p.status as string] ?? "Платёж");
-      return `${what} ${tenge(p.amount)}${p.method ? `, ${METHOD[p.method] ?? p.method}` : ""}${p.invoiceRef ? `, ${p.invoiceRef}` : ""}`;
+      // paidAt: the time the manager typed in the payment window, when the money came (Алиям 17.12.2026)
+      return `${what} ${tenge(p.amount)}${p.method ? `, ${METHOD[p.method] ?? p.method}` : ""}${p.invoiceRef ? `, ${p.invoiceRef}` : ""}${p.paidAt ? `, оплачено ${dmhm(new Date(p.paidAt))}` : ""}${p.receipt ? ", с чеком" : ""}`;
     }
     case "edit":
       if (p.repriced) return `Цена пересчитана по сетке на ${dm(p.repriced)}: ${tenge(p.totalFrom)} → ${tenge(p.totalTo)}`;
@@ -31,6 +32,7 @@ export function describeEvent(e: Ev): string {
           ? `Замена: ${p.substitution.item} → ${p.substitution.to}${p.substitution.note ? ` (${p.substitution.note})` : ""}`
           : `Замена снята: ${p.substitution.item}`;
       if (p.issued) return `Выдано частично: ${p.issued}`;
+      if (p.receipt) return `Чек к оплате ${tenge(p.receipt.amount)}: ${p.receipt.name}`;
       if (p.holdUntil) return `Бронь продлена до ${dmhm(new Date(p.holdUntil.to))}`;
       if (p.pct) return `Предоплата ${p.pct.from} % → ${p.pct.to} %, цена пересчитана`;
       return "Изменён";

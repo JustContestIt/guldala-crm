@@ -12,11 +12,13 @@ import {
   mailAction,
   paymentAction,
   pctAction,
+  receiptAction,
   statusAction,
   substituteAction,
 } from "@/app/(main)/actions";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { Composer } from "@/components/Composer";
+import { PayForm, ReceiptField } from "@/components/PayForm";
 import { Sheet } from "@/components/Sheet";
 import { Stepper } from "@/components/Stepper";
 import { BackLink, Field, StatusBadge } from "@/components/ui";
@@ -28,7 +30,6 @@ import { LETTER_STATUSES } from "@/lib/letters";
 import { almatyDay, dm, dmhm, hhmm, numbered, prettyPhone, tenge } from "@/lib/format";
 import { lineLabel } from "@/lib/colors";
 import { pctOptions } from "@/lib/settings";
-import { invoicePaidQ } from "@/lib/status";
 import { ORDER_TEMPLATES, orderText, recipe, type OrderTemplate } from "@/lib/templates";
 import { tulips } from "@/services/catalog";
 import { orderCard, orderView } from "@/services/orders";
@@ -133,16 +134,27 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         </div>
         {/* the client picks another %: the price follows the grid of the booking day (review 09.11.2026, К28) */}
         {(o.status === "new" || o.status === "confirmed") && !invoice && (
-          <ActionForm toast action={pctAction} className="space-y-2 py-1">
-            <input type="hidden" name="id" value={o.id} />
-            <div className="flex gap-1" role="group" aria-label="Процент предоплаты">
-              {pctOptions(s).map((v) => (
-                <Submit key={v} name="pct" value={String(v)} className={`min-h-9 min-w-0 flex-1 px-0 text-xs ${v === o.prepaymentPct ? "btn-primary" : ""}`}>
-                  {v ? `${v}%` : "Без"}
-                </Submit>
-              ))}
-            </div>
-          </ActionForm>
+          <>
+            <ActionForm toast action={pctAction} className="space-y-2 py-1">
+              <input type="hidden" name="id" value={o.id} />
+              <div className="flex gap-1" role="group" aria-label="Процент предоплаты">
+                {pctOptions(s).map((v) => (
+                  <Submit key={v} name="pct" value={String(v)} className={`min-h-9 min-w-0 flex-1 px-0 text-xs ${v === o.prepaymentPct ? "btn-primary" : ""}`}>
+                    {v ? `${v}%` : "Без"}
+                  </Submit>
+                ))}
+              </div>
+            </ActionForm>
+            {/* any whole % for this one order, e.g. 25 (Алиям 17.12.2026): the prepayment and the rest follow */}
+            <ActionForm toast action={pctAction} className="flex flex-wrap items-center gap-2 pb-1">
+              <input type="hidden" name="id" value={o.id} />
+              <label htmlFor="own-pct" className="text-muted">
+                Свой процент
+              </label>
+              <input id="own-pct" name="pct" type="number" inputMode="numeric" min={0} max={100} step={1} required placeholder="%" className="input min-h-9 w-20" />
+              <Submit className="min-h-9 text-xs">Применить</Submit>
+            </ActionForm>
+          </>
         )}
         <div className="flex justify-between">
           <span className="text-muted">К оплате</span>
@@ -238,22 +250,31 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             <Submit className="btn-primary w-full">Возобновить бронь по сегодняшней цене</Submit>
           </ActionForm>
         )}
-        {o.status === "prepaid" && s.ready_status_enabled && (
+        {/* the balance is paid before the waybill (Алиям 17.12.2026): «На выдаче» only once nothing is owed */}
+        {o.status === "prepaid" && m.balance > 0 && !invoice && (
+          <PayForm orderId={o.id} amount={m.balance} label={`Остаток ${tenge(m.balance)} получен`} title="Оплата остатка" className="btn-primary w-full" />
+        )}
+        {o.status === "prepaid" && m.balance > 0 && invoice && (
+          <PayForm orderId={o.id} amount={invoice.amount} invoice={invoice} label={`Счёт ${tenge(invoice.amount)} оплачен`} title="Счёт оплачен" className="btn-primary w-full" />
+        )}
+        {o.status === "prepaid" && s.ready_status_enabled && m.balance <= 0 && (
           <ActionForm action={statusAction}>
             <input type="hidden" name="id" value={o.id} />
             <input type="hidden" name="op" value="ready" />
-            <Submit className="w-full">Собран — на выдачу</Submit>
+            <Submit className="btn-primary w-full">Клиент приехал — на выдачу</Submit>
           </ActionForm>
         )}
 
         {o.status === "confirmed" && m.prepaymentDue > 0 &&
           (invoice ? (
-            <ActionForm action={invoiceAction}>
-              <input type="hidden" name="paymentId" value={invoice.id} />
-              <Submit className="btn-primary w-full" confirm={`${o.number}: ${invoicePaidQ(invoice.method, tenge(invoice.amount))}`}>
-                {invoice.method === "online" ? `Оплата картой ${tenge(invoice.amount)} поступила` : `Счёт Kaspi ${tenge(invoice.amount)} оплачен`}
-              </Submit>
-            </ActionForm>
+            <PayForm
+              orderId={o.id}
+              amount={invoice.amount}
+              invoice={invoice}
+              label={invoice.method === "online" ? `Оплата картой ${tenge(invoice.amount)} поступила` : `Счёт Kaspi ${tenge(invoice.amount)} оплачен`}
+              title="Счёт оплачен"
+              className="btn-primary w-full"
+            />
           ) : (
             <>
             {/* the invoice is the manager's (10.12.2026): issued by hand in the Kaspi app, the tap here tells the client it is out */}
@@ -267,21 +288,13 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               <input type="hidden" name="pending" value="on" />
               <Submit className="btn-primary w-full">Счёт Kaspi на {tenge(m.prepaymentDue)} выставлен</Submit>
             </ActionForm>
-            <ActionForm action={paymentAction} className="grid grid-cols-2 gap-2">
-              <p className="col-span-2 text-sm text-muted">Деньги уже пришли — отметьте:</p>
-              <input type="hidden" name="id" value={o.id} />
-              <input type="hidden" name="amount" value={m.prepaymentDue} />
-              <Submit name="method" value="kaspi_invoice" confirm={`Предоплата ${tenge(m.prepaymentDue)} по Kaspi получена?`}>
-                {tenge(m.prepaymentDue)} · Kaspi
-              </Submit>
-              <Submit name="method" value="cash" className="" confirm={`Предоплата ${tenge(m.prepaymentDue)} наличными получена?`}>
-                {tenge(m.prepaymentDue)} · наличные
-              </Submit>
-            </ActionForm>
+            {/* the money already came: the payment window (sum, method, time, receipt — Алиям 17.12.2026) */}
+            <PayForm orderId={o.id} amount={m.prepaymentDue} label={`Предоплата ${tenge(m.prepaymentDue)} получена`} title="Предоплата получена" className="w-full" />
             </>
           ))}
 
-        {issuable && (
+        {/* with «На выдаче» on, a debt is paid through the window first; without it the gate still takes it on the spot */}
+        {issuable && !(o.status === "prepaid" && s.ready_status_enabled && m.balance > 0) && (
           <ActionForm action={issueAction} className={m.balance > 0 ? "grid grid-cols-2 gap-2" : ""}>
             <input type="hidden" name="id" value={o.id} />
             {m.balance > 0 ? (
@@ -313,29 +326,13 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
 
       <div className="grid grid-cols-2 gap-2">
         {["confirmed", "prepaid", "ready", "issued"].includes(o.status) && m.balance > 0 && (
-          <Sheet
+          <PayForm
+            orderId={o.id}
+            amount={payDefault}
             label={o.status === "confirmed" || issuable ? "Другая оплата" : "Отметить оплату"}
             title={o.status === "confirmed" || issuable ? "Другая сумма или способ оплаты" : "Отметить оплату"}
-          >
-            <ActionForm action={paymentAction} className="grid grid-cols-2 gap-3">
-              <input type="hidden" name="id" value={o.id} />
-              <Field label="Сумма, ₸">
-                <input name="amount" inputMode="numeric" defaultValue={payDefault} className="input" required />
-              </Field>
-              <Field label="Способ">
-                <select name="method" className="input">
-                  <option value="kaspi_invoice">Kaspi</option>
-                  <option value="cash">Наличные</option>
-                </select>
-              </Field>
-              <Field label="Заметка" className="col-span-2">
-                <input name="note" className="input" />
-              </Field>
-              <div className="col-span-2">
-                <Submit>Записать</Submit>
-              </div>
-            </ActionForm>
-          </Sheet>
+            className=""
+          />
         )}
 
         {editable && owner && o.bouquets === null && (
@@ -482,20 +479,39 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                     {tenge(p.amount)}
                   </b>
                 </div>
-                <p className="text-muted">
-                  {dmhm(p.paidAt ?? p.createdAt)}
-                  {p.note && ` · ${p.note}`}
+                <p className="flex flex-wrap items-center gap-x-3 text-muted">
+                  <span>
+                    {dmhm(p.paidAt ?? p.createdAt)}
+                    {p.note && ` · ${p.note}`}
+                  </span>
+                  {card.receipts.has(p.id) && (
+                    <a href={`/orders/${o.id}/receipt/${p.id}`} target="_blank" rel="noopener" className="font-semibold text-accent underline">
+                      Чек
+                    </a>
+                  )}
                 </p>
+                {p.status === "paid" && (
+                  // the receipt often comes after the money (Алиям 17.12.2026)
+                  <div className="mt-2">
+                    <Sheet label={card.receipts.has(p.id) ? "Заменить чек" : "Прикрепить чек"} title={`Чек к оплате ${tenge(p.amount)}`} className="min-h-9 text-xs">
+                      <ActionForm toast action={receiptAction}>
+                        <input type="hidden" name="paymentId" value={p.id} />
+                        <ReceiptField label="Чек — фото или PDF" />
+                        <Submit className="btn-primary w-full">Прикрепить</Submit>
+                      </ActionForm>
+                    </Sheet>
+                  </div>
+                )}
                 {p.status === "pending" && (
-                  <ActionForm action={invoiceAction} className="mt-2 flex gap-2">
-                    <input type="hidden" name="paymentId" value={p.id} />
-                    <button name="op" value="paid" className="btn btn-primary min-h-9 text-xs">
-                      Оплачено
-                    </button>
-                    <button name="op" value="cancel" className="btn min-h-9 text-xs">
-                      Отменить счёт
-                    </button>
-                  </ActionForm>
+                  <div className="mt-2 flex gap-2">
+                    <PayForm orderId={o.id} amount={p.amount} invoice={p} label="Оплачено" title="Счёт оплачен" className="btn-primary min-h-9 text-xs" />
+                    <ActionForm action={invoiceAction} className="">
+                      <input type="hidden" name="paymentId" value={p.id} />
+                      <button name="op" value="cancel" className="btn min-h-9 text-xs">
+                        Отменить счёт
+                      </button>
+                    </ActionForm>
+                  </div>
                 )}
               </li>
             ))}

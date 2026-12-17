@@ -43,25 +43,28 @@ export function left(until: Date) {
   return d ? `${d} дн ${h} ч` : h ? `${h} ч ${min % 60} мин` : `${min} мин`;
 }
 
-export const BOARD: Status[] = ["new", "confirmed", "prepaid", "ready", "issued"];
 
 // The funnel of Алиям 16.12.2026: «Новый» (wrote, no order: clients, not orders, put by the page in front) → «Заказ оформлен» →
-// «Бронь» → «Предоплачен» → «Полностью оплачен» → «Готов к выдаче» → «Выдан» → «Отменён». «Полностью оплачен» is no status of
+// «Бронь» → «Предоплачен» → «Полностью оплачен» → «На выдаче» → «Выдан» → «Отменён». «Полностью оплачен» is no status of
 // its own: a prepaid order with nothing left to pay. «Отменён» also holds the lapsed holds (status expired, still resumable)
 export type Col = Status | "paid";
 export const COL_LABEL: Record<Col, string> = { ...STATUS_LABEL, paid: "Полностью оплачен" };
 export const COL_HINT: Record<Col, string> = {
   ...STATUS_HINT,
-  prepaid: "Предоплата получена или заказ без предоплаты. Ждём остаток: до срока второй оплаты из настроек сезона, иначе при выдаче.",
-  paid: "Оплачен на 100 %. Соберите заказ к дню выдачи.",
+  prepaid: "Предоплата получена или заказ без предоплаты. Ждём остаток: до срока второй оплаты из настроек сезона, в любом случае до накладной. Пришли деньги — «Остаток получен».",
+  paid: "Оплачен на 100 %. Клиент приехал — «На выдачу» и накладная. В «На выдаче» попадает только отсюда.",
   cancelled: "Клиент отказался или не внёс предоплату в срок, товар вернулся в продажу. Истёкшую бронь можно возобновить по сегодняшней цене.",
 };
 export const colOf = (r: Pick<WaitRow, "status" | "total" | "paid">): Col =>
   r.status === "expired" ? "cancelled" : r.status === "prepaid" && r.paid >= r.total ? "paid" : r.status;
 
-// One column per step, rows keep the order they came in (next deadline first); «Отменён» only on request
-export const groupBoard = <R extends Pick<WaitRow, "status" | "total" | "paid">>(rows: R[], showClosed: boolean) =>
-  (["new", "confirmed", "prepaid", "paid", "ready", "issued", ...(showClosed ? (["cancelled"] as const) : [])] as Col[]).map((col) => ({
-    col,
-    rows: rows.filter((r) => colOf(r) === col),
-  }));
+// One column per step, rows keep the order they came in (next deadline first); «Отменён» always last (Алиям 17.12.2026).
+// «Выдан» and «Отменён» only grow (hundreds of clients by March 8): the board shows their newest CLOSED_SHOWN, `all` has every
+// card for the header and Excel; the rest are found by search
+export const CLOSED_SHOWN = 30;
+export const groupBoard = <R extends Pick<WaitRow, "status" | "total" | "paid"> & { updatedAt: Date }>(rows: R[]) =>
+  (["new", "confirmed", "prepaid", "paid", "ready", "issued", "cancelled"] as Col[]).map((col) => {
+    const all = rows.filter((r) => colOf(r) === col);
+    const closed = col === "issued" || col === "cancelled";
+    return { col, all, rows: closed ? [...all].sort((a, b) => +b.updatedAt - +a.updatedAt).slice(0, CLOSED_SHOWN) : all };
+  });

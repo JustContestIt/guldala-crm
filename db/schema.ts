@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  customType,
   date,
   index,
   integer,
@@ -29,7 +30,7 @@ const updatedAt = () =>
     .$onUpdate(() => new Date());
 
 export const userRole = pgEnum("user_role", ["owner", "operator"]);
-export const clientType = pgEnum("client_type", ["flower_shop", "reseller", "landscaper", "corporate", "greenhouse", "private", "other"]);
+export const clientType = pgEnum("client_type", ["new", "flower_shop", "reseller", "landscaper", "corporate", "greenhouse", "private", "other"]);
 export const clientSource = pgEnum("client_source", ["order", "inbound_message", "import", "manual"]);
 export const seasonStatus = pgEnum("season_status", ["planning", "open", "closed"]);
 export const productLine = pgEnum("product_line", ["tulpan", "botanica"]);
@@ -248,6 +249,22 @@ export const payments = pgTable(
   },
   (t) => [check("payments_amount", sql`${t.amount} > 0`)],
 );
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+
+// The receipt of a payment: a photo or a PDF the manager attaches (Алиям 17.12.2026). In the database, so the daily dump
+// keeps it with the money it proves; a table of its own, so reading payments never drags the files along.
+// shortcut: files in Postgres (≈0.2 MB a photo after the browser shrinks it), fine for a season of ~1000 orders; move to disk
+// storage if the dumps outgrow the server's disk
+export const paymentReceipts = pgTable("payment_receipts", {
+  paymentId: uuid()
+    .primaryKey()
+    .references(() => payments.id, { onDelete: "cascade" }),
+  name: text().notNull(),
+  type: text().notNull(),
+  data: bytea().notNull(),
+  createdAt: createdAt(),
+});
 
 export const orderEvents = pgTable("order_events", {
   id: id(),

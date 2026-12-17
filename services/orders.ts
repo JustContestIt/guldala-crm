@@ -2,12 +2,13 @@
 import { randomInt } from "node:crypto";
 import { and, asc, desc, eq, ilike, inArray, isNotNull, lt, or, sql, type SQLWrapper } from "drizzle-orm";
 import { db, type Db } from "@/db";
-import { clients, orderEvents, orderItems, orders, payments, products, users } from "@/db/schema";
+import { clients, orderEvents, orderItems, orders, paymentReceipts, payments, products, users } from "@/db/schema";
 import {
   discounted,
   dueOnline,
   findRule,
   isValidPct,
+  pctRule,
   negotiable,
   money,
   prepaymentAmount,
@@ -258,7 +259,7 @@ export type NewOrder = {
   createdBy?: "client" | "operator"; // client = the site form (spec §14): over-stock is refused, not saved as `new`
   prefillToken?: string | null;
   email?: string;
-  clientType?: (typeof clients.$inferInsert)["clientType"]; // «Вручную» sets it (call 14.12.2026); the site and the bot leave the client's as is
+  clientType?: (typeof clients.$inferInsert)["clientType"]; // «Вручную» sets it (call 14.12.2026); the site and the bot leave the client's as is, a new one is «Новый»
   // Skips «Новый» (review 09.11.2026, К28): hold = «Бронь» for hold_days; invoice = «Бронь» awaiting a Kaspi invoice
   // for the prepayment; paid = the cash prepayment is taken → «Предоплачен» (an operator only)
   start?: "hold" | "invoice" | "paid";
@@ -295,6 +296,7 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
       lines,
       settings: b ? { ...s, min_order_stems: 0 } : s, // a bouquet order has no minimum
       pct: input.pct,
+      manager: !!actor,
       pickupDate: input.pickupDate,
       pickupTime: input.pickupTime,
       pickupFrom: season.pickupFrom,
@@ -333,7 +335,7 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
 
       const [client] = await tx
         .insert(clients)
-        .values({ phone, name: input.name, company: input.company || null, email, source: "order", ...(input.clientType && { clientType: input.clientType }) })
+        .values({ phone, name: input.name, company: input.company || null, email, source: "order", clientType: input.clientType ?? "new" })
         .onConflictDoUpdate({
           target: clients.phone,
           set: {
@@ -455,8 +457,7 @@ export const setPrepaymentPct = (orderId: string, pct: number, actor: Actor | nu
   mutate(orderId, async (tx, o, season) => {
     if (!["new", "confirmed"].includes(o.status)) fail("Процент предоплаты меняется только до предоплаты");
     if (pct === 0 && !actor) fail(NO_PREPAY_BY_HAND);
-    if (!isValidPct(pct, season.settings))
-      fail(`Предоплата — от ${season.settings.prepayment_min_pct} до ${season.settings.prepayment_max_pct} % с шагом ${season.settings.prepayment_step}`);
+    if (!isValidPct(pct, season.settings, !!actor)) fail(pctRule(season.settings, !!actor));
     if (pct === o.prepaymentPct) return;
     if ((await paysOf(tx, o.id)).some((p) => p.status === "pending")) fail("Сначала отмените ожидаемую оплату: она на прежнюю сумму");
     const [n] = await tx.update(orders).set({ prepaymentPct: pct }).where(eq(orders.id, o.id)).returning();
@@ -470,13 +471,41 @@ export const cancelOrder = (orderId: string, reason: string, actor: Actor) =>
     await setStatus(tx, o, "cancelled", actor, { cancelledAt: new Date(), cancelReason: reason.trim() }, { reason: reason.trim() });
   });
 
+// «На выдаче» = the client got the waybill and goes to the warehouse: only a fully paid order (Алиям 17.12.2026, the balance
+// is paid before the waybill, not at the gate)
 export const markReady = (orderId: string, actor: Actor) =>
   mutate(orderId, async (tx, o, season) => {
-    if (!season.settings.ready_status_enabled) fail("Колонка «Готов к выдаче» выключена в настройках сезона");
+    if (!season.settings.ready_status_enabled) fail("Колонка «На выдаче» выключена в настройках сезона");
+    if (o.status !== "prepaid") fail(`Заказ в статусе «${STATUS_LABEL[o.status]}» не перевести в «На выдаче»`);
+    o = await reprice(tx, o, actor);
+    const m = money(o.total, o.prepaymentPct, await paysOf(tx, o.id));
+    if (m.balance > 0) fail(`Сначала отметьте оплату остатка ${tenge(m.balance)}: в «На выдаче» — только полностью оплаченный заказ`);
     await setStatus(tx, o, "ready", actor);
   });
 
-export type PaymentInput = { amount: number; method: PayMethod; paid: boolean; invoiceRef: string; note: string };
+// A receipt (чек) of a payment: a photo or a PDF (Алиям 17.12.2026). Served back inline, so only types a browser shows safely
+export type Receipt = { name: string; type: string; data: Buffer };
+export const RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf"];
+export const RECEIPT_MAX = 4 * 1024 * 1024;
+function checkReceipt(r: Receipt) {
+  if (!RECEIPT_TYPES.includes(r.type)) fail("Чек — фото (JPG, PNG, HEIC) или PDF");
+  if (!r.data.length || r.data.length > RECEIPT_MAX) fail("Чек больше 4 МБ: сфотографируйте ещё раз или пришлите PDF");
+}
+const saveReceipt = (tx: Db, paymentId: string, r: Receipt) =>
+  tx
+    .insert(paymentReceipts)
+    .values({ paymentId, name: r.name.slice(0, 200) || "чек", type: r.type, data: r.data })
+    .onConflictDoUpdate({ target: paymentReceipts.paymentId, set: { name: r.name.slice(0, 200) || "чек", type: r.type, data: r.data, createdAt: new Date() } });
+
+// When the money came, as the manager says (the payment window, Алиям 17.12.2026): not ahead of now, not a year back
+function paidWhen(at: Date | undefined, now: Date) {
+  if (!at) return now;
+  if (Number.isNaN(at.getTime()) || at.getTime() > now.getTime() + 5 * 60_000) fail("Время оплаты ещё не наступило");
+  if (at.getTime() < now.getTime() - 365 * 86_400_000) fail("Дата оплаты — не раньше чем год назад");
+  return at;
+}
+
+export type PaymentInput = { amount: number; method: PayMethod; paid: boolean; invoiceRef: string; note: string; paidAt?: Date; receipt?: Receipt | null };
 
 // Spec §5.3 «Отметить оплату»: a paid payment, or a Kaspi invoice issued and awaited (pending).
 // «Счёт выставлен» for a booking's prepayment is told to the client in WhatsApp right away (10.12.2026); a payment that
@@ -489,6 +518,8 @@ export async function recordPayment(orderId: string, p: PaymentInput, actor: Act
     const m = money(o.total, o.prepaymentPct, await paysOf(tx, o.id));
     if (p.amount > m.balance) fail(`Сумма больше остатка к оплате (${tenge(m.balance)})`);
     const now = new Date();
+    const at = p.paid ? paidWhen(p.paidAt, now) : null;
+    if (p.receipt) checkReceipt(p.receipt);
     const [pay] = await tx
       .insert(payments)
       .values({
@@ -498,12 +529,15 @@ export async function recordPayment(orderId: string, p: PaymentInput, actor: Act
         status: p.paid ? "paid" : "pending",
         amount: p.amount,
         invoiceRef: p.invoiceRef || null,
-        paidAt: p.paid ? now : null,
+        paidAt: at,
         recordedBy: actor.id,
         note: p.note,
       })
       .returning();
-    await log(tx, o.id, actor, "payment", { payload: { paymentId: pay.id, amount: pay.amount, method: pay.method, status: pay.status, invoiceRef: pay.invoiceRef } });
+    if (p.receipt) await saveReceipt(tx, pay.id, p.receipt);
+    await log(tx, o.id, actor, "payment", {
+      payload: { paymentId: pay.id, amount: pay.amount, method: pay.method, status: pay.status, invoiceRef: pay.invoiceRef, paidAt: at, receipt: !!p.receipt },
+    });
     await tx.update(orders).set({ payReadyAt: null }).where(eq(orders.id, o.id)); // «клиент готов оплатить» is answered
     if (p.paid) await syncPrepaid(tx, o, actor);
     return { invoiced: !p.paid && p.method === "kaspi_invoice" && o.status === "confirmed" };
@@ -539,22 +573,50 @@ export async function orderStatus(orderId: string) {
 }
 
 // An awaited payment is in: Tatiana's «Оплачено» and the acquirer's callback both end here. The order is locked by the caller.
-async function settle(tx: Db, o: Order, p: typeof payments.$inferSelect, actor: Actor | null) {
-  await tx.update(payments).set({ status: "paid", paidAt: new Date() }).where(eq(payments.id, p.id));
-  await log(tx, o.id, actor, "payment", { payload: { paymentId: p.id, amount: p.amount, method: p.method, status: "paid", invoiceRef: p.invoiceRef } });
+async function settle(tx: Db, o: Order, p: typeof payments.$inferSelect, actor: Actor | null, at = new Date()) {
+  await tx.update(payments).set({ status: "paid", paidAt: at }).where(eq(payments.id, p.id));
+  await log(tx, o.id, actor, "payment", { payload: { paymentId: p.id, amount: p.amount, method: p.method, status: "paid", invoiceRef: p.invoiceRef, paidAt: at } });
   await syncPrepaid(tx, await reprice(tx, o, actor), actor);
 }
 
 // The awaited Kaspi invoice (or online payment) got paid. Money is a fact, so it's accepted in any status but cancelled.
-export async function markInvoicePaid(paymentId: string, actor: Actor) {
+// `paidAt` and `receipt` come from the payment window (Алиям 17.12.2026)
+export async function markInvoicePaid(paymentId: string, actor: Actor, extra: { paidAt?: Date; receipt?: Receipt | null } = {}) {
   const orderId = await orderOfPayment(paymentId);
   if (!orderId) return { ok: false as const, error: "Счёт не найден" };
   return mutate(orderId, async (tx, o) => {
     if (o.status === "cancelled") fail("Заказ отменён");
     const [p] = await tx.select().from(payments).where(eq(payments.id, paymentId));
     if (p?.status !== "pending") fail("Счёт уже закрыт");
-    await settle(tx, o, p, actor);
+    const at = paidWhen(extra.paidAt, new Date());
+    if (extra.receipt) {
+      checkReceipt(extra.receipt);
+      await saveReceipt(tx, p.id, extra.receipt);
+    }
+    await settle(tx, o, p, actor, at);
   });
+}
+
+// «Чек» added to a payment already recorded, or replaced (the receipt often comes after the money)
+export async function attachReceipt(paymentId: string, receipt: Receipt, actor: Actor) {
+  const orderId = await orderOfPayment(paymentId);
+  if (!orderId) return { ok: false as const, error: "Платёж не найден" };
+  return mutate(orderId, async (tx, o) => {
+    const [p] = await tx.select().from(payments).where(eq(payments.id, paymentId));
+    if (p?.status !== "paid") fail("Чек прикрепляется к полученной оплате");
+    checkReceipt(receipt);
+    await saveReceipt(tx, p.id, receipt);
+    await log(tx, o.id, actor, "edit", { payload: { receipt: { paymentId: p.id, amount: p.amount, name: receipt.name } } });
+  });
+}
+
+export async function receiptFile(paymentId: string) {
+  const [r] = await db
+    .select({ name: paymentReceipts.name, type: paymentReceipts.type, data: paymentReceipts.data, orderId: payments.orderId })
+    .from(paymentReceipts)
+    .innerJoin(payments, eq(payments.id, paymentReceipts.paymentId))
+    .where(eq(paymentReceipts.paymentId, paymentId));
+  return r ?? null;
 }
 
 // The client went to pay online (services/public.ts payOrder) with the link `ref` for `amount`: the payment awaits the callback.
@@ -702,6 +764,7 @@ export const editItems = (orderId: string, edit: ItemsEdit, actor: Actor) =>
       lines: after,
       settings: season.settings,
       pct: o.prepaymentPct,
+      manager: true, // the % doesn't change here: whatever was accepted stands
       pickupDate: null, // pickup fields don't change here
       pickupTime: null,
       pickupFrom: season.pickupFrom,
@@ -779,7 +842,7 @@ export async function orderCard(id: string) {
   const exists = await run(() => db.transaction(async (tx) => void (await reprice(tx, await lockOrder(tx, id), null))));
   if (!exists.ok) return null;
   const [row] = await db.select().from(orders).innerJoin(clients, eq(clients.id, orders.clientId)).where(eq(orders.id, id));
-  const [items, pays, events, season] = await Promise.all([
+  const [items, pays, events, season, receipts] = await Promise.all([
     itemRows(db, id),
     paysOf(db, id),
     db
@@ -789,8 +852,18 @@ export async function orderCard(id: string) {
       .where(eq(orderEvents.orderId, id))
       .orderBy(desc(orderEvents.createdAt)),
     getSeason(row.orders.seasonId),
+    db.select({ id: paymentReceipts.paymentId }).from(paymentReceipts).innerJoin(payments, eq(payments.id, paymentReceipts.paymentId)).where(eq(payments.orderId, id)),
   ]);
-  return { order: row.orders, client: row.clients, items, payments: pays, events, season: season!, money: money(row.orders.total, row.orders.prepaymentPct, pays) };
+  return {
+    order: row.orders,
+    client: row.clients,
+    items,
+    payments: pays,
+    receipts: new Set(receipts.map((r) => r.id)), // payments with a «Чек»
+    events,
+    season: season!,
+    money: money(row.orders.total, row.orders.prepaymentPct, pays),
+  };
 }
 
 export type OrderCardData = NonNullable<Awaited<ReturnType<typeof orderCard>>>;
@@ -853,6 +926,8 @@ export async function orderList(f: { seasonId: string; statuses: Status[]; q: st
       paid: paidSql,
       packs: packsSql,
       bouquets: orders.bouquets,
+      createdAt: orders.createdAt,
+      updatedAt: orders.updatedAt,
       name: clients.name,
       company: clients.company,
       phone: clients.phone,
@@ -883,6 +958,23 @@ export async function orderList(f: { seasonId: string; statuses: Status[]; q: st
 }
 
 export type OrderListRow = Awaited<ReturnType<typeof orderList>>[number];
+
+// «Реестр выданных» (Алиям 17.12.2026): orders handed out from `from` to `to` (Almaty days, both included), as the evening
+// check against the storekeeper's copies of the waybills; the waybill's number is the order's
+export async function issuedBetween(from: string, to: string) {
+  return db
+    .select({ number: orders.number, name: clients.name, company: clients.company, phone: clients.phone, total: orders.total, issuedAt: orders.issuedAt })
+    .from(orders)
+    .innerJoin(clients, eq(clients.id, orders.clientId))
+    .where(
+      and(
+        eq(orders.status, "issued"),
+        sql`${orders.issuedAt} >= ${`${from}T00:00:00+05:00`}::timestamptz`,
+        sql`${orders.issuedAt} < (${`${to}T00:00:00+05:00`}::timestamptz + interval '1 day')`,
+      ),
+    )
+    .orderBy(asc(orders.issuedAt));
+}
 
 // Spec §5.5: orders to hand out on `day` with their lines, by pickup time, then number
 export async function issueList(seasonId: string, day: string, statuses: Status[], q: string) {

@@ -35,6 +35,22 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
   const bySeason = Map.groupBy(orders, (o) => o.season);
   const chat = await clientChat(c.id);
   const drafts = chat?.messages.filter((m) => m.status === "draft") ?? [];
+  const sent = chat?.messages.filter((m) => m.status !== "draft") ?? [];
+  const SHOWN = 3; // the newest messages stay open, the older history folds away (Алиям 17.12.2026)
+  const older = sent.slice(0, -SHOWN);
+  const last = sent.slice(-SHOWN);
+  const bubble = (m: (typeof sent)[number]) => (
+    <li key={m.id} className={`rounded-xl px-3 py-2 text-sm ${m.direction === "in" ? "mr-8 bg-surface" : "ml-8 bg-mint"}`}>
+      <p className="text-xs text-muted">
+        {m.isEcho && m.author === "system" ? "Автоответ WhatsApp" : WHO[m.author]}
+        {m.isEcho && m.author !== "system" && " с телефона"} · {dmhm(m.createdAt)}
+        {m.direction === "out" && !m.isEcho && ` · ${SENT[m.status]}`}
+      </p>
+      <p className="whitespace-pre-wrap">{m.text}</p>
+      {m.status === "error" && m.error && <p className="text-xs text-up">{m.error}</p>}
+      {runs.has(m.id) && <RunDetails run={runs.get(m.id)!} />}
+    </li>
+  );
   const runs = new Map(chat ? (await runLog({ conversationId: chat.conversation.id, limit: 30 })).map((r) => [r.run.messageId, r.run]) : []); // under the client's message it answered
 
   return (
@@ -121,22 +137,17 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
               </div>
             </ActionForm>
           ))}
-          <ul className="space-y-2">
-            {chat.messages
-              .filter((m) => m.status !== "draft")
-              .map((m) => (
-                <li key={m.id} className={`rounded-xl px-3 py-2 text-sm ${m.direction === "in" ? "mr-8 bg-surface" : "ml-8 bg-mint"}`}>
-                  <p className="text-xs text-muted">
-                    {m.isEcho && m.author === "system" ? "Автоответ WhatsApp" : WHO[m.author]}
-                    {m.isEcho && m.author !== "system" && " с телефона"} · {dmhm(m.createdAt)}
-                    {m.direction === "out" && !m.isEcho && ` · ${SENT[m.status]}`}
-                  </p>
-                  <p className="whitespace-pre-wrap">{m.text}</p>
-                  {m.status === "error" && m.error && <p className="text-xs text-up">{m.error}</p>}
-                  {runs.has(m.id) && <RunDetails run={runs.get(m.id)!} />}
-                </li>
-              ))}
-          </ul>
+          {/* the history folds away: the last messages stay, the rest opens on a tap (Алиям 17.12.2026) */}
+          {older.length > 0 && (
+            <details className="group">
+              <summary className="btn min-h-9 w-full cursor-pointer text-sm">
+                <span className="group-open:hidden">Показать всю переписку · ещё {older.length} сообщ.</span>
+                <span className="hidden group-open:inline">Свернуть переписку</span>
+              </summary>
+              <ul className="mt-2 space-y-2">{older.map(bubble)}</ul>
+            </details>
+          )}
+          <ul className="space-y-2">{last.map(bubble)}</ul>
         </section>
       )}
 
