@@ -8,7 +8,7 @@ import { dm, hhmm, num, prettyPhone, tenge } from "@/lib/format";
 import { available } from "./catalog";
 import { record } from "./journal";
 import type { OrderCardData } from "./orders";
-import { saveState } from "./settings";
+import { readState, saveState } from "./settings";
 
 const deps = { send: tgSend, find: lastChat };
 
@@ -44,6 +44,29 @@ export async function notifyManager(action: string, text: string, d = deps) {
 }
 
 const crm = (p: string) => `${process.env.PUBLIC_URL ?? ""}${p}`;
+
+// Technical alerts (Nikita 18.12.2026, after a Wazzup QR found by chance): something switched off or broke. Marked as such for
+// the managers, tagging the one who fixes it. One alert per `what` while it stays broken (again after a day), and one line
+// when it works again; problem = null is «works». Never throws: it runs inside what failed
+const TECH_TAG = "@justcontestit";
+const TECH_REPEAT_MS = 24 * 3_600_000;
+
+export async function techAlert(what: string, problem: string | null, now = new Date()) {
+  try {
+    const seen = (await readState("tech-alerts"))[what] as { at: string } | null | undefined;
+    if (!problem) {
+      if (!seen) return;
+      await saveState("tech-alerts", { [what]: null });
+      await notifyManager("Техническое уведомление", `✅ Техническое уведомление\n${what}: снова работает`);
+      return;
+    }
+    if (seen && now.getTime() - Date.parse(seen.at) < TECH_REPEAT_MS) return;
+    await saveState("tech-alerts", { [what]: { at: now.toISOString() } });
+    await notifyManager("Техническое уведомление", [`🛠 Техническое уведомление для ${TECH_TAG}`, `${what}: ${problem}`, crm("/settings/journal")].join("\n"));
+  } catch (e) {
+    console.error(`[tech-alert] ${what}: ${e}`);
+  }
+}
 const who = (c: { name: string; company: string | null; phone: string }) => `${[c.company, c.name].filter(Boolean).join(", ") || "Без имени"} · ${prettyPhone(c.phone)}`;
 
 export const handoffAlert = (c: { id: string; name: string; company: string | null; phone: string }, reason: string) =>

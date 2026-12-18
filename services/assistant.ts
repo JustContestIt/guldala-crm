@@ -20,7 +20,7 @@ import { STATUS_LABEL } from "@/lib/status";
 import { BOT_GREETING, BOT_GREETING_KZ } from "@/lib/templates";
 import { currentSeason, productOpts, seasonRules, tulips, type Season } from "./catalog";
 import { mutedByMessage, sendDraft, type Inbound } from "./messages";
-import { notifyManager, handoffAlert, waitAlert } from "./notify";
+import { notifyManager, handoffAlert, techAlert, waitAlert } from "./notify";
 import { markPayReady, paidSql, setPrepaymentPct } from "./orders";
 import { createPrefill, createSiteOrder, seasonCurrent } from "./public";
 import { COLORS, readState, saveState, type Color } from "./settings";
@@ -564,6 +564,8 @@ async function reply(m: Inbound, deps: ReplyDeps, a: AssistantSettings, season: 
       .insert(assistantRuns)
       .values({ ...run, ms: Date.now() - started })
       .catch((e) => console.error(`[assistant] run not journaled, conversation ${m.conversationId}:`, e));
+    if (run.outcome === "error") await techAlert("Бот", `не ответил клиенту: ${run.reason}. Журнал бота: «Настройки → Ассистент»`);
+    else if (run.outcome !== "silent") await techAlert("Бот", null);
   }
 }
 

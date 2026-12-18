@@ -3,8 +3,9 @@ import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, or, sql, typ
 import { db } from "@/db";
 import { appState, clients, conversations, messages, orderEvents } from "@/db/schema";
 import { normalizePhone } from "@/lib/format";
-import { chatAllowed, messaging, type InMessage, type MessagingProvider, type Webhook } from "@/integrations/messaging";
+import { CHANNEL_STATE, chatAllowed, messaging, type InMessage, type MessagingProvider, type Webhook } from "@/integrations/messaging";
 import { transcribe } from "@/integrations/openai";
+import { techAlert } from "./notify";
 import type { Actor } from "./orders";
 import { saveState } from "./settings";
 
@@ -265,6 +266,20 @@ export async function connectChannel(provider: MessagingProvider = messaging()) 
   } catch (e) {
     return { ok: false as const, error: `Не получилось: ${e instanceof Error ? e.message : e}` };
   }
+}
+
+// The 10-minute timer (instrumentation.ts): the channel as Wazzup has it now, a technical alert when it stops (Nikita 18.12.2026:
+// a QR to scan was found by chance). «init» is a channel starting up: neither broken nor back yet
+export async function watchChannel(provider: MessagingProvider = messaging()) {
+  const down = "Пока это так, бот не видит сообщений клиентов, а CRM не может им писать";
+  let ch;
+  try {
+    ch = await provider.channelStatus();
+  } catch (e) {
+    return techAlert("WhatsApp", `${e instanceof Error ? e.message : e}. ${down}`);
+  }
+  await saveState("wazzup:channel", ch);
+  if (ch.state !== "init") await techAlert("WhatsApp", ch.state === "active" ? null : `${CHANNEL_STATE[ch.state] ?? ch.state}. ${down}`);
 }
 
 // ——— reads ———

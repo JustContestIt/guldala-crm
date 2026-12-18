@@ -84,4 +84,33 @@ describe.skipIf(!enabled)("keys", async () => {
     expect(again).toMatchObject({ ok: true, message: expect.stringContaining("@guldala_crm_bot сохранён, в чат ушло пробное сообщение") });
     expect(tgSent).toEqual([expect.stringMatching(/^42: CRM Guldala подключена/)]);
   });
+
+  // Nikita 18.12.2026: a Wazzup QR waited unseen. No Telegram token here: each alert is a failed «telegram» line with its text
+  it("technical alerts: the channel down once with the tag, not again while it stays, «снова работает» when back, again after a day", async () => {
+    const { journal } = await import("@/db/schema");
+    const { watchChannel } = await import("./messages");
+    const { techAlert } = await import("./notify");
+    await db.execute(sql`truncate journal`);
+    const alerts = async () => (await db.select().from(journal).orderBy(journal.createdAt)).map((r) => r.result.split("\n\n")[1]);
+    let state = "qr";
+    const provider = { ...(await import("@/integrations/messaging")).fakeProvider, channelStatus: async () => ({ state, phone: "+77771006667" }) };
+
+    await watchChannel(provider);
+    await watchChannel(provider);
+    state = "init"; // starting up: neither
+    await watchChannel(provider);
+    state = "active";
+    await watchChannel(provider);
+    await watchChannel(provider);
+    expect(await alerts()).toEqual([
+      `🛠 Техническое уведомление для @justcontestit\nWhatsApp: нужно отсканировать QR-код. Пока это так, бот не видит сообщений клиентов, а CRM не может им писать\n${process.env.PUBLIC_URL ?? ""}/settings/journal`,
+      "✅ Техническое уведомление\nWhatsApp: снова работает",
+    ]);
+
+    const t = new Date("2026-12-18T10:00:00Z");
+    await techAlert("Почта", "не ушло", t);
+    await techAlert("Почта", "не ушло", new Date(t.getTime() + 23 * 3_600_000));
+    await techAlert("Почта", "не ушло", new Date(t.getTime() + 25 * 3_600_000));
+    expect((await alerts()).filter((a) => a.includes("Почта"))).toHaveLength(2);
+  });
 });

@@ -11,6 +11,7 @@ import { almatyDay } from "@/lib/format";
 import { confirmationLetter, LETTER_STATUSES } from "@/lib/letters";
 import { orderText, type OrderTemplate } from "@/lib/templates";
 import { sendMessage } from "./messages";
+import { techAlert } from "./notify";
 import { expireHolds, orderCard, orderView, type Actor } from "./orders";
 import { letterPdf } from "./pdf";
 
@@ -42,10 +43,12 @@ export async function sendConfirmation(orderId: string, actor: Actor | null) {
   try {
     const { provider } = await sendMail({ to, subject, text, html, attachments: pdf ? [{ filename: c.filename, content: pdf }] : [] });
     await event("message_sent", { template: "mail", to, provider, pdf: !!pdf });
+    await techAlert("Почта", null);
     return { ok: true as const, to };
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
     await event("notification", { template: "mail", to, error });
+    await techAlert("Почта", `письмо клиенту ${to} не ушло: ${error}`);
     return { ok: false as const, error: `Письмо не ушло: ${error}` };
   }
 }
