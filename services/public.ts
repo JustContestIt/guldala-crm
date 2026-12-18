@@ -266,7 +266,9 @@ export async function createPrefill(phone: string) {
   if (!p) return { ok: false as const, error: PHONE_ERROR };
   const token = crypto.randomUUID();
   await whatsappConversation(p, { prefillToken: token, prefillTokenAt: new Date() });
-  return { ok: true as const, url: `${process.env.SITE_URL ?? ""}/tulpan/sorta?c=${token}` };
+  // UTM tags: Metrica counts these visits as WhatsApp (bot and manager alike), not as l.wl.co; the token first, so a
+  // full stop the bot puts after the link spoils only the tag
+  return { ok: true as const, url: `${process.env.SITE_URL ?? ""}/tulpan/sorta?c=${token}&utm_source=whatsapp&utm_medium=chat` };
 }
 
 // GET /public/prefill/{token}: contacts for the site's form; null = unknown or older than 30 days

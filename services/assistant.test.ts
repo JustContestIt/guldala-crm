@@ -350,9 +350,9 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     const m = script([{ name: "order_link", args: {} }], "Вот каталог с фото: ...");
     await say("Не знаю, какие цвета взять", m.model);
     const [out] = m.outputs(1);
-    expect(out.url).toMatch(/^https:\/\/guldala\.kz\/tulpan\/sorta\?c=[0-9a-f-]{36}$/);
+    expect(out.url).toMatch(/^https:\/\/guldala\.kz\/tulpan\/sorta\?c=[0-9a-f-]{36}&utm_source=whatsapp&utm_medium=chat$/);
     const { prefill } = await import("./public");
-    expect(await prefill(out.url.split("c=")[1])).toMatchObject({ client: { phone: `+${PHONE}` } });
+    expect(await prefill(new URL(out.url).searchParams.get("c")!)).toMatchObject({ client: { phone: `+${PHONE}` } });
     // tomorrow at 11 the bot asks whether the order went through, unless the client writes or orders first
     expect(await conversation()).toMatchObject({ followUpAt: new Date(`${addDays(almatyDay(new Date()), 1)}T11:00:00+05:00`), followUpNote: expect.stringContaining("ссылку на каталог") });
   });

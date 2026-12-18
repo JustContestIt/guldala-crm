@@ -241,7 +241,9 @@ describe.skipIf(!enabled)("public API", async () => {
     await db.insert(s.clients).values({ phone: "+77013333333", name: "Айгуль", company: "Цветы на Абая", source: "import" });
     const r = await pub.createPrefill("+7 701 333 33 33");
     expect(r.ok).toBe(true);
-    const token = r.ok ? r.url.split("?c=")[1] : "";
+    const url = new URL(r.ok ? r.url : "", "https://site");
+    expect(url.searchParams.get("utm_source")).toBe("whatsapp");
+    const token = url.searchParams.get("c") ?? "";
     expect(await pub.prefill(token)).toEqual({ client: { name: "Айгуль", company: "Цветы на Абая", phone: "+77013333333" } });
     await db.update(s.conversations).set({ prefillTokenAt: new Date(Date.now() - 31 * 86_400_000) });
     expect(await pub.prefill(token)).toBeNull();
