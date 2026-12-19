@@ -10,10 +10,10 @@ import { broadcastAction } from "../actions";
 type Recipient = { id: string; name: string; company: string | null; phone: string };
 const who = (r: Recipient) => r.company || r.name || prettyPhone(r.phone);
 
-// The list comes ticked; untick whoever shouldn't get it, or «Снять все» and tick a few for a personal message
-export function BroadcastForm({ recipients }: { recipients: Recipient[] }) {
+// The list comes ticked when it fits today's limit, otherwise unticked: tick whoever should get it
+export function BroadcastForm({ recipients, left }: { recipients: Recipient[]; left: number }) {
   const [text, setText] = useState("");
-  const [off, setOff] = useState<Set<string>>(new Set());
+  const [off, setOff] = useState<Set<string>>(() => new Set(recipients.length > left ? recipients.map((r) => r.id) : []));
   const box = useRef<HTMLTextAreaElement>(null);
   const chosen = recipients.filter((r) => !off.has(r.id));
   const sample = chosen[0];
@@ -64,9 +64,15 @@ export function BroadcastForm({ recipients }: { recipients: Recipient[] }) {
             <p className="mt-1 whitespace-pre-wrap">{fillBroadcast(text.trim(), sample)}</p>
           </div>
         )}
-        <Submit className="btn-primary w-full" confirm={`Отправить ${chosen.length} клиентам? Сообщения уйдут по одному, с паузой.`}>
-          Отправить {chosen.length} {chosen.length % 10 === 1 && chosen.length % 100 !== 11 ? "клиенту" : "клиентам"}
-        </Submit>
+        {chosen.length > left ? (
+          <p className="text-sm text-warn">
+            Отмечено {chosen.length}, сегодня можно ещё {left}: {left ? "снимите лишних" : "следующая рассылка завтра"}.
+          </p>
+        ) : (
+          <Submit className="btn-primary w-full" confirm={`Отправить ${chosen.length} клиентам? Сообщения уйдут по одному, с паузой.`}>
+            Отправить {chosen.length} {chosen.length % 10 === 1 && chosen.length % 100 !== 11 ? "клиенту" : "клиентам"}
+          </Submit>
+        )}
       </section>
 
       <section className="card space-y-2 p-0">

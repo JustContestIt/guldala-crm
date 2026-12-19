@@ -163,5 +163,11 @@ describe.skipIf(!enabled)("client base and broadcasts", async () => {
     expect(await db.select().from(s.messages).where(eq(s.messages.templateKey, r3.key))).toEqual([]);
     expect(await b.startBroadcast("  ", [a.id])).toMatchObject({ ok: false });
     expect(await b.startBroadcast("Текст", [])).toMatchObject({ ok: false });
+
+    // a day limit: 3 went out today, the failed send and the stopped broadcast don't count
+    const left = b.DAY_LIMIT - 3;
+    expect(await b.leftToday()).toBe(left);
+    const tooMany = Array.from({ length: left + 1 }, () => crypto.randomUUID());
+    expect(await b.startBroadcast("Текст", tooMany)).toMatchObject({ ok: false, error: expect.stringContaining(`ещё ${left}`) });
   });
 });

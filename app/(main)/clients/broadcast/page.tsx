@@ -5,7 +5,7 @@ import { AutoRefresh } from "@/components/AutoRefresh";
 import { BackLink } from "@/components/ui";
 import { requireOwner } from "@/lib/auth";
 import { dmhm, prettyPhone } from "@/lib/format";
-import { broadcastFailures, broadcastList, MAX_RECIPIENTS, PAUSE_S } from "@/services/broadcast";
+import { broadcastFailures, broadcastList, DAY_LIMIT, leftToday, MAX_RECIPIENTS, PAUSE_S } from "@/services/broadcast";
 import { currentSeason } from "@/services/catalog";
 import { CLIENT_TYPES, clientList, lapsedClients, SEGMENTS, type ClientType, type Segment } from "@/services/clients";
 import { broadcastControlAction } from "../actions";
@@ -31,6 +31,7 @@ export default async function BroadcastPage({ searchParams }: { searchParams: Pr
   const recipients = rows.map((r) => ({ id: r.id, name: r.name, company: r.company, phone: r.phone }));
   const list = await broadcastList();
   const failures = await Promise.all(list.map((b) => (b.failed ? broadcastFailures(b.key) : [])));
+  const left = await leftToday();
 
   return (
     <div className="space-y-4">
@@ -39,6 +40,9 @@ export default async function BroadcastPage({ searchParams }: { searchParams: Pr
       <p className="text-sm text-muted">
         Сообщения уходят по одному, с паузой {PAUSE_S[0]}–{PAUSE_S[1]} с: WhatsApp блокирует номер за поток одинаковых сообщений. Обращайтесь по
         имени — {"{имя}"} подставится каждому. Каждое сообщение видно в переписке клиента.
+      </p>
+      <p className="card text-sm">
+        Пока не больше {DAY_LIMIT} клиентов в день: обычный номер WhatsApp блокируют за массовые рассылки. Сегодня можно ещё <b>{left}</b>.
       </p>
 
       {list.length > 0 && (
@@ -122,9 +126,9 @@ export default async function BroadcastPage({ searchParams }: { searchParams: Pr
       </section>
 
       {recipients.length > MAX_RECIPIENTS ? (
-        <p className="card text-warn">Больше {MAX_RECIPIENTS} клиентов — сузьте список типом или поиском в «Клиентах», за один раз уйдёт не больше {MAX_RECIPIENTS}.</p>
+        <p className="card text-warn">Больше {MAX_RECIPIENTS} клиентов — сузьте список типом или поиском в «Клиентах».</p>
       ) : (
-        <BroadcastForm key={`${seg}|${type}|${sp.q ?? ""}`} recipients={recipients} />
+        <BroadcastForm key={`${seg}|${type}|${sp.q ?? ""}`} recipients={recipients} left={left} />
       )}
     </div>
   );
