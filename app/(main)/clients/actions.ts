@@ -5,7 +5,7 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireOwner } from "@/lib/auth";
 import { oneOf, str, type FormState } from "@/lib/form";
-import { runBroadcast, startBroadcast, stopBroadcast } from "@/services/broadcast";
+import { BROADCAST_OFF, runBroadcast, startBroadcast, stopBroadcast } from "@/services/broadcast";
 import { readXlsx } from "@/lib/xlsx";
 import { CLIENT_TYPES, createClient, deleteClient, importClients, textTable, type ClientType } from "@/services/clients";
 import { logged } from "@/services/journal";
@@ -66,6 +66,7 @@ export const importClientsAction = logged("Импорт клиентов", async
 
 export const broadcastAction = logged("Рассылка", async (_: FormState, fd: FormData): Promise<FormState> => {
   await requireOwner();
+  if (BROADCAST_OFF) return { error: "Рассылка отключена" };
   const ids = fd.getAll("ids").map(String).filter((x) => IDS.test(x));
   const r = await startBroadcast(str(fd, "text", 2000), ids);
   if (!r.ok) return { error: r.error };
@@ -78,6 +79,7 @@ export const broadcastControlAction = logged("Рассылка: останови
   await requireOwner();
   const key = str(fd, "key", 60);
   if (fd.get("op") === "resume") {
+    if (BROADCAST_OFF) return { error: "Рассылка отключена" };
     after(() => runBroadcast(key));
     return (refresh(), { ok: "Рассылка продолжается" });
   }

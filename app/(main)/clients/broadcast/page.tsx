@@ -5,7 +5,7 @@ import { AutoRefresh } from "@/components/AutoRefresh";
 import { BackLink } from "@/components/ui";
 import { requireOwner } from "@/lib/auth";
 import { dmhm, prettyPhone } from "@/lib/format";
-import { broadcastFailures, broadcastList, DAY_LIMIT, leftToday, MAX_RECIPIENTS, PAUSE_S } from "@/services/broadcast";
+import { BROADCAST_OFF, broadcastFailures, broadcastList, DAY_LIMIT, leftToday, MAX_RECIPIENTS, PAUSE_S } from "@/services/broadcast";
 import { currentSeason } from "@/services/catalog";
 import { CLIENT_TYPES, clientList, lapsedClients, SEGMENTS, type ClientType, type Segment } from "@/services/clients";
 import { broadcastControlAction } from "../actions";
@@ -41,9 +41,13 @@ export default async function BroadcastPage({ searchParams }: { searchParams: Pr
         Сообщения уходят по одному, с паузой {PAUSE_S[0]}–{PAUSE_S[1]} с: WhatsApp блокирует номер за поток одинаковых сообщений. Обращайтесь по
         имени — {"{имя}"} подставится каждому. Каждое сообщение видно в переписке клиента.
       </p>
-      <p className="card text-sm">
-        Пока не больше {DAY_LIMIT} клиентов в день: обычный номер WhatsApp блокируют за массовые рассылки. Сегодня можно ещё <b>{left}</b>.
-      </p>
+      {BROADCAST_OFF ? (
+        <p className="card text-sm text-warn">Рассылка отключена: обычный номер WhatsApp блокируют за массовые рассылки.</p>
+      ) : (
+        <p className="card text-sm">
+          Пока не больше {DAY_LIMIT} клиентов в день: обычный номер WhatsApp блокируют за массовые рассылки. Сегодня можно ещё <b>{left}</b>.
+        </p>
+      )}
 
       {list.length > 0 && (
         <section className="card space-y-3">
@@ -65,7 +69,7 @@ export default async function BroadcastPage({ searchParams }: { searchParams: Pr
                   <ActionForm action={broadcastControlAction} className="flex flex-wrap items-center gap-2">
                     <input type="hidden" name="key" value={b.key} />
                     <span className="text-muted">{b.running ? `идёт, в очереди ${b.queued}` : `прервана, в очереди ${b.queued}`}</span>
-                    {!b.running && (
+                    {!b.running && !BROADCAST_OFF && (
                       <Submit name="op" value="resume" className="btn-primary min-h-9 px-3 text-xs">
                         Продолжить
                       </Submit>
@@ -96,39 +100,43 @@ export default async function BroadcastPage({ searchParams }: { searchParams: Pr
         </section>
       )}
 
-      <section className="space-y-2">
-        <h2>Кому</h2>
-        <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 no-scrollbar">
-          {(Object.keys(SEG_LABEL) as (keyof typeof SEG_LABEL)[]).map((k) => (
-            <Link
-              key={k}
-              href={`/clients/broadcast${k || type ? `?${new URLSearchParams(Object.entries({ seg: k, type: type ?? "" }).filter((e) => e[1]))}` : ""}`}
-              className={`shrink-0 rounded-full border px-3 py-1.5 text-sm ${seg === k ? "border-accent bg-accent text-white" : "border-line bg-white"}`}
-            >
-              {SEG_LABEL[k]}
-            </Link>
-          ))}
-        </div>
-        {seg !== "lapsed" && (
-          <form className="flex gap-2">
-            {seg && <input type="hidden" name="seg" value={seg} />}
-            <select name="type" defaultValue={type ?? ""} aria-label="Тип клиента" className="input">
-              <option value="">Все типы</option>
-              {Object.entries(CLIENT_TYPES).map(([k, label]) => (
-                <option key={k} value={k}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <button className="btn">Показать</button>
-          </form>
-        )}
-      </section>
+      {!BROADCAST_OFF && (
+        <>
+        <section className="space-y-2">
+          <h2>Кому</h2>
+          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 no-scrollbar">
+            {(Object.keys(SEG_LABEL) as (keyof typeof SEG_LABEL)[]).map((k) => (
+              <Link
+                key={k}
+                href={`/clients/broadcast${k || type ? `?${new URLSearchParams(Object.entries({ seg: k, type: type ?? "" }).filter((e) => e[1]))}` : ""}`}
+                className={`shrink-0 rounded-full border px-3 py-1.5 text-sm ${seg === k ? "border-accent bg-accent text-white" : "border-line bg-white"}`}
+              >
+                {SEG_LABEL[k]}
+              </Link>
+            ))}
+          </div>
+          {seg !== "lapsed" && (
+            <form className="flex gap-2">
+              {seg && <input type="hidden" name="seg" value={seg} />}
+              <select name="type" defaultValue={type ?? ""} aria-label="Тип клиента" className="input">
+                <option value="">Все типы</option>
+                {Object.entries(CLIENT_TYPES).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <button className="btn">Показать</button>
+            </form>
+          )}
+        </section>
 
-      {recipients.length > MAX_RECIPIENTS ? (
-        <p className="card text-warn">Больше {MAX_RECIPIENTS} клиентов — сузьте список типом или поиском в «Клиентах».</p>
-      ) : (
-        <BroadcastForm key={`${seg}|${type}|${sp.q ?? ""}`} recipients={recipients} left={left} />
+        {recipients.length > MAX_RECIPIENTS ? (
+          <p className="card text-warn">Больше {MAX_RECIPIENTS} клиентов — сузьте список типом или поиском в «Клиентах».</p>
+        ) : (
+          <BroadcastForm key={`${seg}|${type}|${sp.q ?? ""}`} recipients={recipients} left={left} />
+        )}
+        </>
       )}
     </div>
   );

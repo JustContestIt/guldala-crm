@@ -12,6 +12,8 @@ import { sendQueued, whatsappConversation } from "./messages";
 export const MAX_RECIPIENTS = 300; // how many the page lists to pick from
 // shortcut: temporary (Nikita 19.12.2026) — a plain WhatsApp number gets banned for mass sends; the official way is a WABA channel with templates
 export const DAY_LIMIT = 20;
+// Nikita 20.12.2026: all broadcasts off (after the 19.12 one the channel needed a new QR); back on = false
+export const BROADCAST_OFF = true;
 export const PAUSE_S = [30, 60] as const;
 const PREFIX = "broadcast:";
 
