@@ -5,7 +5,6 @@ import { requireUser } from "@/lib/auth";
 import { almatyDay, dm, dmhm, prettyPhone, tenge } from "@/lib/format";
 import { currentSeason } from "@/services/catalog";
 import { CLIENT_TYPES, clientList, lapsedClients, SEGMENTS, SORTS, type ClientType, type Segment, type Sort } from "@/services/clients";
-import { BROADCAST_OFF } from "@/services/broadcast";
 import { mutedChats } from "@/services/messages";
 import { muteAction, unmuteAllAction } from "../actions";
 
@@ -37,12 +36,10 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
         )}
       </div>
       {user.role === "owner" && (
-        <div className={`grid gap-2 ${BROADCAST_OFF ? "grid-cols-2" : "grid-cols-3"}`}>
-          {!BROADCAST_OFF && (
-            <Link href={`/clients/broadcast${qs ? `?${qs}` : ""}`} className="btn px-2">
-              Рассылка
-            </Link>
-          )}
+        <div className="grid grid-cols-3 gap-2">
+          <Link href={`/clients/broadcast${qs ? `?${qs}` : ""}`} className="btn px-2">
+            Рассылка
+          </Link>
           <Link href="/clients/import" className="btn px-2">
             Импорт
           </Link>
