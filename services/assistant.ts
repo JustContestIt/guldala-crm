@@ -170,7 +170,6 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
       // the classic's price by the whole order's size (27.11.2026); a double has its own, fixed (09.12.2026)
       pricePerStemToday: sc.priceGrid.filter((g) => g.periodEnd === until).map((g) => ({ fromStems: g.minStems, price: g.pricePerStem })),
       doublePricePerStem: sc.season.doublePrice || null,
-      until,
       negotiableFromStems: sc.season.negotiableFrom || null,
     };
   },
@@ -189,7 +188,6 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
       prepayment: q.prepayment,
       rest: q.total - q.prepayment,
       restDue: balanceDue(s.settings), // the rest is paid by this day (call 14.12.2026); null — at pickup
-      priceValidUntil: q.priced.validUntil,
       problems: [
         ...l.unknown,
         ...(a.pickupDate && !date ? ["Дата вывоза — в виде ГГГГ-ММ-ДД"] : []),

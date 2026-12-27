@@ -273,9 +273,9 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
         { fromStems: 120, price: 200 },
         { fromStems: 1_000, price: 150 },
       ],
-      until: "2027-01-31",
       negotiableFromStems: 50_000,
     });
+    expect(out).not.toHaveProperty("until"); // the grid's end date read as a promised price (Nikita 28.12.2026)
     expect(sent).toEqual([`${BOT_GREETING}\n\nКрасных много.`]);
   });
 

@@ -140,7 +140,7 @@ describe.skipIf(!enabled)("client base and broadcasts", async () => {
     expect(sent).toEqual(["77010000002: Здравствуйте! Открыли приём заказов.", "77010000001: Здравствуйте, Айгуль! Открыли приём заказов."]);
     expect(pauses).toBe(2);
     const [row] = await b.broadcastList();
-    expect(row).toMatchObject({ key: r.key, total: 2, sent: 2, queued: 0, failed: 0, running: false });
+    expect(row).toMatchObject({ key: r.key, total: 2, sent: 2, delivered: 0, queued: 0, failed: 0, running: false });
     const out = await db.select().from(s.messages).where(eq(s.messages.templateKey, r.key));
     expect(out.map((m) => [m.author, m.status])).toEqual([
       ["operator", "sent"],

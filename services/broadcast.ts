@@ -91,6 +91,7 @@ export async function broadcastList(limit = 10) {
       total: sql<number>`count(*)::int`,
       queued: sql<number>`(count(*) filter (where ${messages.status} = 'queued'))::int`,
       sent: sql<number>`(count(*) filter (where ${messages.status} in ('sent', 'delivered', 'read')))::int`,
+      delivered: sql<number>`(count(*) filter (where ${messages.status} in ('delivered', 'read')))::int`,
       read: sql<number>`(count(*) filter (where ${messages.status} = 'read'))::int`,
       failed: sql<number>`(count(*) filter (where ${messages.status} = 'error'))::int`,
       sample: sql<string>`(array_agg(${messages.text} order by ${messages.createdAt}))[1]`,

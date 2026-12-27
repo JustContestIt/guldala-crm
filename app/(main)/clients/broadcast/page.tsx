@@ -55,7 +55,7 @@ export default async function BroadcastPage({ searchParams }: { searchParams: Pr
                 <p className="flex justify-between gap-2">
                   <span className="text-muted">{dmhm(new Date(b.at))}</span>
                   <span className="tabular-nums">
-                    отправлено {b.sent} из {b.total}
+                    отправлено {b.sent} из {b.total} · доставлено {b.delivered}
                     {b.read > 0 && ` · прочитали ${b.read}`}
                     {b.failed > 0 && <span className="text-up"> · не ушло {b.failed}</span>}
                   </span>
