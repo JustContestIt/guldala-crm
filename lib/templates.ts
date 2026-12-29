@@ -30,7 +30,7 @@ export type OrderView = {
   paid: number;
   invoice: number; // a Kaspi invoice issued and still awaited, 0 if none
   payUrl?: string | null; // the order page with the card button while something is due (spec §20); none = online payment off
-  priceDay: string; // the grid day the price is by: the lock day or today
+  priceDay: string | null; // the grid day the price is by: the lock day or today; null = an agreed price
   prepayOff: number; // % off for a 100 % prepayment well before pickup (review 12.11.2026, Ц2); 0 = none
   phone: string;
   holdUntil: Date | null; // only while the order is a running hold (`confirmed`)
@@ -85,7 +85,7 @@ export function orderText(key: OrderTemplate, o: OrderView): string {
               ? `Бронь до *${hold}*. Чтобы её закрепить, внесите предоплату ${o.pct} % — *${tenge(o.prepaymentDue)}*: наличными или по счёту Kaspi на номер ${o.phone}.${byCard(o)} Без предоплаты бронь снимется сама.\n\n*${Q}* ${HOW}.`
               : `Проверим наличие и подтвердим бронь.\n\n*${Q}* ${HOW} на номер ${o.phone}.`;
       return [
-        booked ? `*Подтверждение заказа ${o.number}*\nGuldala Tulpan, цены на ${dmy(o.priceDay)}` : `*Заказ ${o.number} принят*`,
+        booked ? `*Подтверждение заказа ${o.number}*\nGuldala Tulpan${o.priceDay ? `, цены на ${dmy(o.priceDay)}` : ""}` : `*Заказ ${o.number} принят*`,
         [
           ...items(o),
           o.discount > 0 && `• Скидка: −${tenge(o.discount)}`,

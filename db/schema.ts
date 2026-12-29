@@ -185,6 +185,10 @@ export const orders = pgTable(
     storageFee: integer().notNull().default(0), // part of total: storage_fee_per_day × days from the order day to pickup
     commentClient: text().notNull().default(""),
     commentInternal: text().notNull().default(""),
+    commentWaybill: text().notNull().default(""), // printed on both copies of the waybill (Nikita 30.12.2026)
+    // the manager's own price of one tulip, over the grid and the season's double price; null = theirs (Nikita 30.12.2026)
+    agreedClassic: integer(),
+    agreedDouble: integer(),
     confirmedAt: timestamp({ withTimezone: true }),
     // the client told the bot they are ready to pay the prepayment: «выставьте счёт» on the board until an invoice or a payment is recorded (10.12.2026)
     payReadyAt: timestamp({ withTimezone: true }),
@@ -200,6 +204,7 @@ export const orders = pgTable(
   },
   (t) => [
     check("orders_discount", sql`${t.discountAmount} >= 0 and ${t.total} >= 0`),
+    check("orders_agreed", sql`${t.agreedClassic} > 0 and ${t.agreedDouble} > 0`), // a null passes
     check("orders_bouquets", sql`(${t.bouquets} is null and ${t.bouquetPrice} is null) or (${t.bouquets} >= 1 and ${t.bouquetPrice} >= 0)`),
   ],
 );

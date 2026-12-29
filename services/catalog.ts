@@ -3,8 +3,9 @@ import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db, type Db } from "@/db";
 import { clients, orderItems, orders, priceRules, products, seasons, stockAdjustments, stockPlans } from "@/db/schema";
 import { availableStems, RESERVING, type Rule, type StockInput, type TulipType } from "@/lib/calc";
-import { lineLabel } from "@/lib/colors";
+import { COLORS, lineLabel, type Color } from "@/lib/colors";
 import type { ProductOpt } from "@/lib/quote";
+import { toXlsx } from "@/lib/xlsx";
 
 export type Season = typeof seasons.$inferSelect;
 export type Product = typeof products.$inferSelect;
@@ -122,4 +123,37 @@ export async function holds(seasonId: string) {
 // Serialises everything that takes stock in a season (spec §9: SELECT … FOR UPDATE on stock_plans)
 export async function lockStock(tx: Db, seasonId: string) {
   await tx.select().from(stockPlans).where(eq(stockPlans.seasonId, seasonId)).orderBy(asc(stockPlans.productId)).for("update");
+}
+
+// «Выгрузить в Excel» on the Склад (Nikita 30.12.2026): a row a variety, the same five numbers as on the screen, in flowers
+export async function stockXlsx(seasonId: string) {
+  const [rows, held] = await Promise.all([stockTable(seasonId), holds(seasonId)]);
+  const stems = (id: string, st: string[]) => held.filter((h) => h.productId === id && st.includes(h.status)).reduce((a, h) => a + h.qtyStems, 0);
+  return toXlsx(
+    "Склад",
+    [
+      { head: "№", width: 6, kind: "int" },
+      { head: "Сорт", width: 26 },
+      { head: "Цвет", width: 14 },
+      { head: "Тип", width: 15 },
+      { head: "Всего, шт", width: 12, kind: "int" },
+      { head: "Забронировано, шт", width: 16, kind: "int" },
+      { head: "Продано, шт", width: 12, kind: "int" },
+      { head: "Выдано, шт", width: 12, kind: "int" },
+      { head: "Свободно, шт", width: 12, kind: "int" },
+      { head: "В продаже", width: 11 },
+    ],
+    rows.map(({ product: p, ...s }) => [
+      p.number,
+      p.name,
+      COLORS[p.color as Color] ?? p.color,
+      p.tulipType === "double" ? "пионовидный" : "классический",
+      s.planned === null ? null : s.planned + s.adjusted,
+      stems(p.id, ["confirmed"]),
+      stems(p.id, ["prepaid", "ready"]),
+      s.issued,
+      s.planned === null ? null : Math.max(0, s.available),
+      p.isActive ? "да" : "нет",
+    ]),
+  );
 }

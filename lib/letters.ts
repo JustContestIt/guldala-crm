@@ -35,7 +35,7 @@ export function confirmationLetter(o: LetterOrder): { subject: string; text: str
         ]
       : [
           // the client picks the % at checkout (client 17.12.2026): no list of every % to choose from any more
-          `Цветы отложены за вами до ${hold}. Цены по сетке на ${dmy(o.priceDay)} держим до этого срока.`,
+          `Цветы отложены за вами до ${hold}. ${o.priceDay ? `Цены по сетке на ${dmy(o.priceDay)}` : "Договорную цену"} держим до этого срока.`,
           `Чтобы закрепить бронь, внесите предоплату ${o.pct} % — ${tenge(o.prepaymentDue)}: ответьте на это письмо или напишите нам в WhatsApp, выставим счёт Kaspi на номер ${o.phone}. Без предоплаты бронь снимется ${hold}, цветы вернутся в продажу.`,
           o.payUrl && `Предоплату ${o.pct} % можно внести картой онлайн на странице заказа: ${o.payUrl}`,
         ].filter((x): x is string => !!x)

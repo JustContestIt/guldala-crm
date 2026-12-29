@@ -31,9 +31,12 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
       .filter((p) => p.status === "paid")
       .map((p) => ({ at: dmyhm(p.paidAt ?? p.createdAt), method: METHOD[p.method], amount: p.kind === "refund" ? -p.amount : p.amount })),
     paid: m.paid,
+    printed: dmyhm(new Date()),
+    comment: o.commentWaybill,
     balance: m.balance,
   });
   return new Response(new Uint8Array(pdf), {
-    headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="nakladnaya-${o.number}.pdf"` },
+    // no-store: a phone's browser must not show the copy it saved before the last payment (order 8150-8325, 29.12.2026)
+    headers: { "content-type": "application/pdf", "cache-control": "private, no-store", "content-disposition": `inline; filename="nakladnaya-${o.number}.pdf"` },
   });
 }

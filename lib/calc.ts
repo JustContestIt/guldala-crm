@@ -28,6 +28,10 @@ export function findRule(rules: Rule[], day: string, stems: number): Rule | null
 // the whole order reaches, classic and double flowers counted together; 0 = no fixed price, doubles by the grid
 export const stemPrice = (rule: Rule, type: TulipType, doublePrice: number) => (type === "double" && doublePrice > 0 ? doublePrice : rule.pricePerStem);
 
+// The manager's own price of one tulip in an order, per type (Nikita 30.12.2026); null = by the rules above
+export type Agreed = Record<TulipType, number | null>;
+export const agreedProblem = (a: Agreed) => (Object.values(a).some((v) => v !== null && !(Number.isInteger(v) && v > 0)) ? "Договорная цена — целое число тенге больше нуля" : null);
+
 export const prepaymentAmount = (total: number, pct: number) => Math.ceil((total * pct) / 100);
 
 // The fridge until pickup is paid by the day, counted from the day the order is placed (Nikita 24.10.2026)
@@ -98,20 +102,22 @@ export const stemsOf = (lines: { qtyPacks: number; packSize: number }[]) => line
 
 // Prices every line by the band the whole order reaches on `day` (`orderStems`: the order after an edit, when only
 // the added lines are priced here), a double by `doublePrice` if the season has one, `offPct` off (prepayDiscountPct);
+// an `agreed` price is final: no grid, no discount;
 // `missing` = no price on that day; `saved` is what the discount takes off
 export function priceLines<L extends Line>(
   lines: L[],
   rules: Rule[],
   day: string,
-  { offPct = 0, orderStems = stemsOf(lines), doublePrice = 0 }: { offPct?: number; orderStems?: number; doublePrice?: number } = {},
+  { offPct = 0, orderStems = stemsOf(lines), doublePrice = 0, agreed }: { offPct?: number; orderStems?: number; doublePrice?: number; agreed?: Agreed } = {},
 ) {
   const rule = findRule(rules, day, orderStems);
   if (!rule) return { lines: [] as (L & Priced)[], subtotal: 0, missing: true, validUntil: null, saved: 0 };
   let saved = 0;
   const priced = lines.map((l) => {
     const qtyStems = l.qtyPacks * l.packSize;
-    const full = stemPrice(rule, l.tulipType, doublePrice);
-    const unitPrice = discounted(full, offPct);
+    const own = agreed?.[l.tulipType];
+    const full = own ?? stemPrice(rule, l.tulipType, doublePrice);
+    const unitPrice = own ?? discounted(full, offPct);
     saved += qtyStems * (full - unitPrice);
     return { ...l, qtyStems, unitPrice, priceRuleId: rule.id, lineTotal: qtyStems * unitPrice };
   });

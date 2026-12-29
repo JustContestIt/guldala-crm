@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { fakeProvider } from "@/integrations/messaging";
 import { addDays, almatyDay } from "@/lib/format";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
+import { describeEvent } from "@/lib/events";
+import { readXlsx } from "@/lib/xlsx";
 
 const enabled = !!process.env.TEST_DATABASE_URL;
 
@@ -12,7 +14,7 @@ describe.skipIf(!enabled)("orders service", async () => {
   const s = await import("@/db/schema");
   const o = await import("./orders");
   const { sendMessage, whatsappConversation } = await import("./messages");
-  const { available } = await import("./catalog");
+  const { available, stockXlsx } = await import("./catalog");
 
   let actor: { id: string; role: "owner" };
   let seasonId: string;
@@ -86,6 +88,58 @@ describe.skipIf(!enabled)("orders service", async () => {
     ok(await o.confirmOrder(r.id, actor));
     return r;
   };
+
+  it("an agreed price beats the grid in every later step, on a prepaid order too; cleared, the grid is back (Nikita 30.12.2026)", async () => {
+    const none = { classic: null, double: null };
+    const card = async (id: string) => {
+      const c = (await o.orderCard(id))!;
+      return { total: c.order.total, prices: c.items.map((i) => i.unitPrice), status: c.order.status, view: o.orderView(c) };
+    };
+    const made = await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 10 }], start: "hold", agreed: { classic: 130, double: null } }, actor);
+    if (!made.ok) throw new Error(made.error);
+    const stems = (await o.orderCard(made.id))!.items[0].qtyStems;
+    expect(await card(made.id)).toMatchObject({ total: stems * 130, prices: [130], view: { priceDay: null } }); // not «по сетке на …» in the texts
+    // the grid doesn't come back with another %, more packs or a new type; the double has no agreed price yet
+    expect((await o.setPrepaymentPct(made.id, 60, actor)).ok).toBe(true);
+    expect((await o.editItems(made.id, { existing: [], added: [{ productId: pink, qtyPacks: 1 }, { productId: white, qtyPacks: 1 }] }, actor)).ok).toBe(true);
+    expect((await card(made.id)).prices.sort()).toEqual([130, 130, 200]);
+
+    expect((await o.recordPayment(made.id, { amount: 1_000_000, method: "cash", paid: true, invoiceRef: "", note: "" }, actor)).ok).toBe(false); // more than the order
+    const due = (await card(made.id)).view.prepaymentDue;
+    expect((await o.recordPayment(made.id, { amount: due, method: "cash", paid: true, invoiceRef: "", note: "" }, actor)).ok).toBe(true);
+    expect((await o.setAgreedPrice(made.id, { classic: 140, double: 300 }, actor)).ok).toBe(true);
+    const paid = await card(made.id);
+    expect(paid.status).toBe("prepaid");
+    expect(paid.prices.sort()).toEqual([140, 140, 300]);
+
+    expect(await o.setAgreedPrice(made.id, { classic: 0, double: null }, actor)).toMatchObject({ ok: false });
+    expect(await o.setAgreedPrice(made.id, { classic: NaN, double: null }, actor)).toMatchObject({ ok: false });
+    expect((await o.setAgreedPrice(made.id, none, actor)).ok).toBe(true);
+    expect((await card(made.id)).prices).toEqual([200, 200, 200]);
+    const log = (await o.orderCard(made.id))!.events.map(({ e }) => describeEvent(e)).join("\n").replace(/\u00a0/g, " ");
+    expect(log).toContain("Договорная цена за тюльпан: классические 140 ₸, пионовидные 300 ₸");
+    expect(log).toContain("Договорная цена снята");
+    expect(log).not.toContain("по сетке на");
+
+    // an invoice out is for the old sum; the site can't name a price
+    const inv = await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 10 }], start: "invoice" }, actor);
+    if (!inv.ok) throw new Error(inv.error);
+    expect(await o.setAgreedPrice(inv.id, { classic: 100, double: null }, actor)).toMatchObject({ ok: false, error: expect.stringContaining("отмените ожидаемую оплату") });
+    expect(await o.createOrder({ ...base, createdBy: "client", lines: [{ productId: pink, qtyPacks: 10 }], agreed: { classic: 1, double: null } }, null)).toMatchObject({ ok: false });
+  });
+
+  it("the Склад as an Excel sheet: the numbers of the screen; the waybill's comment is kept apart from the internal one", async () => {
+    const made = await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 10 }], start: "hold" }, actor);
+    if (!made.ok) throw new Error(made.error);
+    await o.setComments(made.id, { commentInternal: "второй заказ", commentWaybill: "Забирает водитель" });
+    const c = (await o.orderCard(made.id))!;
+    expect(c.order).toMatchObject({ commentInternal: "второй заказ", commentWaybill: "Забирает водитель" });
+    const n = c.items[0].qtyStems;
+    const rows = readXlsx(await stockXlsx(seasonId));
+    expect(rows[0].slice(1, 9)).toEqual(["Сорт", "Цвет", "Тип", "Всего, шт", "Забронировано, шт", "Продано, шт", "Выдано, шт", "Свободно, шт"]);
+    expect(rows.find((r) => r[1] === "Розовый классический")?.slice(2)).toEqual(["розовый", "классический", "3000", String(n), "0", "0", String(3000 - n), "да"]);
+    expect(rows).toHaveLength(4);
+  });
 
   it("starts every order as new, holding no stock until it is confirmed", async () => {
     const [a, b] = await Promise.all([

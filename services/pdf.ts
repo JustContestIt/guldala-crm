@@ -77,6 +77,8 @@ export type Waybill = {
   payments: { at: string; method: string; amount: number }[]; // the money received, oldest first (Алиям 17.12.2026)
   paid: number;
   balance: number;
+  printed: string; // «29.12.2026 13:36»: an old copy left open on a phone looked like a lost payment (Nikita 30.12.2026)
+  comment: string; // the manager's words for both copies, "" = none
 };
 
 // «09 Strong Love» → the shelf number and the name apart (the label of services/orders itemRows)
@@ -111,6 +113,7 @@ function waybillCopy(doc: PDFKit.PDFDocument, w: Waybill, copy: string) {
     ["Отпустил", w.from],
     ["Получатель", w.to],
     ["Получение", w.pickup],
+    ...(w.comment ? [["Комментарий", w.comment]] : []),
   ])
     doc.font(BOLD).text(`${k}: `, { continued: true }).font(REGULAR).text(v);
   if (w.bouquets)
@@ -143,7 +146,12 @@ function waybillCopy(doc: PDFKit.PDFDocument, w: Waybill, copy: string) {
     { t: "Штук", w: n, a: "right" },
     ...(priced as typeof cols),
   ];
+  // a cell written below the page's end starts a page of its own (17 varieties made 10 pages, 29.12.2026): the break comes first
+  const room = (h: number) => {
+    if (doc.y + h > doc.page.height - L) doc.addPage();
+  };
   const row = (cells: string[], bold: boolean) => {
+    room(40); // a name in two lines
     const y = doc.y;
     let x = L;
     let bottom = y; // the tallest cell: a long name wraps
@@ -196,9 +204,12 @@ function waybillCopy(doc: PDFKit.PDFDocument, w: Waybill, copy: string) {
   const packs = w.bouquets
     ? `${num(w.bouquets)} букетов`
     : `${num(w.lines.reduce((a, l) => a + l.packs, 0))} пач.`;
+  // the money and the signatures stay on one page: up to 8 lines of text, the payments, the signatures
+  room(15 * (8 + w.payments.length) + 90);
   doc
     .moveDown(0.5)
     .font(BOLD)
+    .fontSize(10.5)
     .text(`Итого: ${packs}, ${num(stems)} шт`, L);
   doc.font(REGULAR);
   if (w.discount) doc.text(`Скидка: −${tenge(w.discount)}`);
@@ -220,7 +231,7 @@ function waybillCopy(doc: PDFKit.PDFDocument, w: Waybill, copy: string) {
       doc.text(`${p.at} · ${p.method} · ${tenge(p.amount)}`, L + 14);
     doc.x = L;
   }
-  doc.font(BOLD).text(`Оплачено: ${tenge(w.paid)}`, L);
+  doc.font(BOLD).text(`Оплачено на ${w.printed}: ${tenge(w.paid)}`, L);
   doc.text(
     w.balance > 0
       ? `Остаток к оплате: ${tenge(w.balance)}`

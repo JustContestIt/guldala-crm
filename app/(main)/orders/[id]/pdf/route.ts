@@ -12,6 +12,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   return new Response(new Uint8Array(pdf), {
     headers: {
       "content-type": "application/pdf",
+      "cache-control": "private, no-store", // the letter changes with every payment, as the waybill
       // inline: the phone opens it, and «Поделиться» from there sends it on
       "content-disposition": `inline; filename="${c.filename}"`,
     },

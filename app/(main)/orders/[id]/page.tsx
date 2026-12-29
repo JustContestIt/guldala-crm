@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
+  agreedPriceAction,
   cancelAction,
   commentAction,
   discountAction,
@@ -75,6 +76,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const payDefault = o.status === "confirmed" && m.prepaymentDue > 0 ? m.prepaymentDue : m.balance;
   // a Kaspi invoice already sent (or a card payment the client started on the site) is the payment to close in one tap — a second record would pay twice
   const invoice = payments.find((p) => p.status === "pending");
+  const agreed = (o.agreedClassic ?? o.agreedDouble) !== null;
   const issuable = o.status === "prepaid" || o.status === "ready";
   // only lines with a same-type color to swap to (or a swap to undo)
   const subs = items
@@ -170,7 +172,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         )}
         <div className="flex justify-between">
           <span className="text-muted">Цена</span>
-          <span>{o.priceLockedAt ? `зафиксирована ${dm(almatyDay(o.priceLockedAt))}` : "по сетке на сегодня"}</span>
+          <span>{agreed ? "договорная" : o.priceLockedAt ? `зафиксирована ${dm(almatyDay(o.priceLockedAt))}` : "по сетке на сегодня"}</span>
         </div>
         <div className="flex justify-between gap-3">
           <span className="text-muted">{o.issuedAt ? "Выдан" : "Выдача"}</span>
@@ -247,7 +249,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <ActionForm action={statusAction}>
             <input type="hidden" name="id" value={o.id} />
             <input type="hidden" name="op" value="resume" />
-            <Submit className="btn-primary w-full">Возобновить бронь по сегодняшней цене</Submit>
+            <Submit className="btn-primary w-full">Возобновить бронь по {agreed ? "договорной" : "сегодняшней"} цене</Submit>
           </ActionForm>
         )}
         {/* the balance is paid before the waybill (Алиям 17.12.2026): «На выдаче» only once nothing is owed */}
@@ -328,7 +330,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <Sheet label="Изменить состав">
             <ActionForm action={editItemsAction}>
               <input type="hidden" name="id" value={o.id} />
-              {o.priceLockedAt && <p className="text-sm text-muted">Цена зафиксирована: добавленные пачки пойдут по сегодняшней сетке отдельной строкой.</p>}
+              {o.priceLockedAt && !agreed && <p className="text-sm text-muted">Цена зафиксирована: добавленные пачки пойдут по сегодняшней сетке отдельной строкой.</p>}
               {items.map((i) => (
                 <Field key={i.id} label={`${i.substituteName ?? i.name}, пачек (0 — убрать)`}>
                   <Stepper name={`qty:${i.id}`} defaultValue={i.qtyPacks} label={`${i.substituteName ?? i.name}, пачек`} />
@@ -374,6 +376,32 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
                 </ActionForm>
               ))}
             </div>
+          </Sheet>
+        )}
+
+        {/* the manager's own price of a tulip (Nikita 30.12.2026): a field for each type the order has */}
+        {o.bouquets === null && !["issued", "cancelled"].includes(o.status) && (
+          <Sheet label="Цена за тюльпан">
+            <ActionForm action={agreedPriceAction}>
+              <input type="hidden" name="id" value={o.id} />
+              {(
+                [
+                  ["classic", "agreedClassic", "Классические, ₸ за шт", o.agreedClassic],
+                  ["double", "agreedDouble", "Пионовидные, ₸ за шт", o.agreedDouble],
+                ] as const
+              ).map(([type, name, label, value]) => {
+                const line = items.find((i) => i.tulipType === type);
+                return line ? (
+                  <Field key={name} label={label}>
+                    <input name={name} inputMode="numeric" maxLength={7} defaultValue={value ?? ""} placeholder={`сейчас ${line.unitPrice}`} className="input text-lg font-semibold" />
+                  </Field>
+                ) : (
+                  value !== null && <input key={name} type="hidden" name={name} value={value} />
+                );
+              })}
+              <p className="text-sm text-muted">Договорная цена действует на весь заказ вместо сетки. Пустое поле — снова цена CRM. Клиенту сообщение само не уйдёт.</p>
+              <Submit>Сохранить цену</Submit>
+            </ActionForm>
           </Sheet>
         )}
 
@@ -519,6 +547,9 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <input type="hidden" name="id" value={o.id} />
           <Field label="Внутренний комментарий">
             <textarea name="comment" rows={2} defaultValue={o.commentInternal} className="input" />
+          </Field>
+          <Field label="Комментарий в накладной (его увидит и клиент)">
+            <textarea name="commentWaybill" rows={2} maxLength={500} defaultValue={o.commentWaybill} className="input" />
           </Field>
           <Submit className="min-h-9 text-xs">Сохранить</Submit>
         </ActionForm>

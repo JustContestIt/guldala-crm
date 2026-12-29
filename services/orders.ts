@@ -4,6 +4,7 @@ import { and, asc, desc, eq, ilike, inArray, isNotNull, lt, or, sql, type SQLWra
 import { db, type Db } from "@/db";
 import { clients, orderEvents, orderItems, orders, paymentReceipts, payments, products, users } from "@/db/schema";
 import {
+  agreedProblem,
   discounted,
   dueOnline,
   findRule,
@@ -20,6 +21,7 @@ import {
   stemPrice,
   stemsOf,
   storageDays,
+  type Agreed,
   type Status,
   type TulipType,
 } from "@/lib/calc";
@@ -168,9 +170,12 @@ const priceDay = (o: Order, lineCreated: Date) => {
   return own > lock ? own : lock;
 };
 
-// Brings the lines to the grid of their price day and the band the whole order reaches; a prepaid order keeps what it was paid at
-async function reprice(tx: Db, o: Order, actor: Actor | null) {
-  if (!["new", "confirmed", "expired"].includes(o.status) || o.bouquets !== null) return o; // bouquets: the agreed price, no grid
+const agreedOf = (o: Order): Agreed => ({ classic: o.agreedClassic, double: o.agreedDouble });
+
+// Brings the lines to the grid of their price day and the band the whole order reaches, or to the order's agreed price; a prepaid
+// order keeps what it was paid at, unless the manager has just changed the agreed price (`agreed`: from what to what, for the journal)
+async function reprice(tx: Db, o: Order, actor: Actor | null, agreed?: { from: Agreed; to: Agreed }) {
+  if (o.bouquets !== null || (!agreed && !["new", "confirmed", "expired"].includes(o.status))) return o; // bouquets: the price of a bouquet, no grid
   const rules = await seasonRules(o.seasonId, tx);
   const settings = (await getSeason(o.seasonId, tx))!.settings;
   let changed = false;
@@ -179,15 +184,16 @@ async function reprice(tx: Db, o: Order, actor: Actor | null) {
   for (const it of items) {
     const day = priceDay(o, it.createdAt);
     const rule = findRule(rules, day, stems);
-    if (!rule) continue; // no price today: keep the last one
-    const price = discounted(stemPrice(rule, it.tulipType as TulipType, doublePrice(settings)), prepayDiscountPct(settings, o.prepaymentPct, day, o.pickupDate));
+    const own = agreedOf(o)[it.tulipType as TulipType];
+    if (!rule && own === null) continue; // no price today: keep the last one
+    const price = own ?? discounted(stemPrice(rule!, it.tulipType as TulipType, doublePrice(settings)), prepayDiscountPct(settings, o.prepaymentPct, day, o.pickupDate));
     if (price === it.unitPrice) continue;
     changed = true;
-    await tx.update(orderItems).set({ unitPrice: price, priceRuleId: rule.id, lineTotal: it.qtyStems * price }).where(eq(orderItems.id, it.id));
+    await tx.update(orderItems).set({ unitPrice: price, priceRuleId: rule?.id ?? null, lineTotal: it.qtyStems * price }).where(eq(orderItems.id, it.id));
   }
-  if (!changed) return o;
+  if (!changed && !agreed) return o;
   const n = await retotal(tx, o);
-  await log(tx, o.id, actor, "edit", { payload: { repriced: almatyDay(o.priceLockedAt ?? new Date()), totalFrom: o.total, totalTo: n.total } });
+  await log(tx, o.id, actor, "edit", { payload: { ...(agreed ? { agreed } : { repriced: almatyDay(o.priceLockedAt ?? new Date()) }), totalFrom: o.total, totalTo: n.total } });
   return n;
 }
 
@@ -246,6 +252,7 @@ export type NewOrder = {
   // corporate bouquets (Nikita 15.12.2026), the manager only: how many, the agreed price of one, and one bouquet's varieties;
   // `lines` is then empty. Flowers come off the same stock, no grid, no minimum
   bouquet?: { count: number; price: number; lines: { productId: string; stems: number }[] };
+  agreed?: Agreed; // the manager's own price of a tulip (Nikita 30.12.2026)
 };
 
 // Spec §5.3: price by today's grid; `new` (the operator confirms) unless `start` books it at once; short of stock is refused for the site and for a booking
@@ -268,6 +275,10 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
       if (b.lines.some((l) => !(Number.isInteger(l.stems) && l.stems >= 1))) fail("Тюльпанов сорта в букете — целое число, от 1");
       if (new Set(b.lines.map((l) => l.productId)).size < b.lines.length) fail("Сорт в букете дважды: сложите его в одну строку");
     }
+    const agreed = (!b && input.agreed) || { classic: null, double: null };
+    if (!actor && (agreed.classic ?? agreed.double) !== null) fail("Договорную цену ставит менеджер");
+    const badPrice = agreedProblem(agreed);
+    if (badPrice) fail(badPrice);
     const product = (id: string) => all.find((x) => x.id === id && x.isActive) ?? fail("Цвет не найден или выключен");
     const lines = b
       ? b.lines.map((l) => ({ ...line(product(l.productId)), qtyPacks: b.count, packSize: l.stems }))
@@ -296,6 +307,7 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
       : priceLines(lines, await seasonRules(season.id), day, {
           offPct: prepayDiscountPct(s, input.pct, day, input.pickupDate),
           doublePrice: doublePrice(s),
+          agreed,
         });
     if (priced.missing) fail(`Нет цены на ${dm(day)} — проверьте сетку цен`);
     const storageFee = input.storage && !b ? storageDays(day, input.pickupDate) * s.storage_fee_per_day : 0;
@@ -353,6 +365,8 @@ export function createOrder(input: NewOrder, actor: Actor | null) {
           bouquetPrice: b?.price ?? null,
           commentClient: input.commentClient,
           commentInternal: input.commentInternal,
+          agreedClassic: agreed.classic,
+          agreedDouble: agreed.double,
           ...(input.start && { confirmedAt: now, holdUntil: holdFrom(now, season), priceLockedAt: lockOnConfirm(season, now) }),
         })
         .returning();
@@ -692,6 +706,21 @@ export const setDiscount = (orderId: string, amount: number, reason: string, act
     await syncPrepaid(tx, n, actor);
   });
 
+// «Цена за тюльпан» in the order card (Nikita 30.12.2026): one agreed price for a client's 40 000 split into three waybills, each
+// an order of its own that the grid would price by its own size. null = back to the grid. Any manager, before the order is closed
+export const setAgreedPrice = (orderId: string, to: Agreed, actor: Actor) =>
+  mutate(orderId, async (tx, o) => {
+    if (o.bouquets !== null) fail("У букетов своя договорная цена — за букет");
+    if (["issued", "cancelled"].includes(o.status)) fail("Заказ закрыт");
+    const bad = agreedProblem(to);
+    if (bad) fail(bad);
+    const from = agreedOf(o);
+    if (from.classic === to.classic && from.double === to.double) fail("Цена не изменилась");
+    if ((await paysOf(tx, o.id)).some((p) => p.status === "pending")) fail("Сначала отмените ожидаемую оплату: она на прежнюю сумму");
+    const [n] = await tx.update(orders).set({ agreedClassic: to.classic, agreedDouble: to.double }).where(eq(orders.id, o.id)).returning();
+    await syncPrepaid(tx, await reprice(tx, n, actor, { from, to }), actor);
+  });
+
 export type ItemsEdit = { existing: { itemId: string; qtyPacks: number }[]; added: { productId: string; qtyPacks: number }[] };
 
 // «Изменить состав». After the price is locked, extra packs go as a new line at today's grid price (spec §9).
@@ -740,7 +769,7 @@ export const editItems = (orderId: string, edit: ItemsEdit, actor: Actor) =>
 
     const today = almatyDay(new Date());
     const off = prepayDiscountPct(season.settings, o.prepaymentPct, today, o.pickupDate);
-    const priced = priceLines(newLines, await seasonRules(o.seasonId, tx), today, { offPct: off, orderStems: stemsOf(after), doublePrice: doublePrice(season.settings) });
+    const priced = priceLines(newLines, await seasonRules(o.seasonId, tx), today, { offPct: off, orderStems: stemsOf(after), doublePrice: doublePrice(season.settings), agreed: agreedOf(o) });
     if (priced.missing) fail("Нет цены на сегодня для добавленных строк — проверьте сетку цен");
     for (const { item, qtyPacks } of changed) {
       if (qtyPacks === 0) await tx.delete(orderItems).where(eq(orderItems.id, item.id));
@@ -794,8 +823,8 @@ export async function substituteItem(itemId: string, substituteId: string | null
   });
 }
 
-export async function setInternalComment(orderId: string, text: string) {
-  await db.update(orders).set({ commentInternal: text }).where(eq(orders.id, orderId));
+export async function setComments(orderId: string, set: { commentInternal: string; commentWaybill: string }) {
+  await db.update(orders).set(set).where(eq(orders.id, orderId));
 }
 
 // ——— reads ———
@@ -853,8 +882,8 @@ export function orderView({ order: o, client, items, payments: pays, season, mon
       paymentProvider() && !pays.some((p) => p.status === "pending" && p.method === "kaspi_invoice") && dueOnline(o.status, m)
         ? `${process.env.SITE_URL ?? ""}/o/${o.publicToken}`
         : null,
-    priceDay: almatyDay(o.priceLockedAt ?? new Date()),
-    prepayOff: prepayDiscountPct(season.settings, o.prepaymentPct, almatyDay(o.priceLockedAt ?? new Date()), o.pickupDate),
+    priceDay: (o.agreedClassic ?? o.agreedDouble) !== null ? null : almatyDay(o.priceLockedAt ?? new Date()),
+    prepayOff: (o.agreedClassic ?? o.agreedDouble) !== null ? 0 : prepayDiscountPct(season.settings, o.prepaymentPct, almatyDay(o.priceLockedAt ?? new Date()), o.pickupDate),
     phone: prettyPhone(client.phone),
     holdUntil: o.status === "confirmed" ? o.holdUntil : null,
     pickupDate: o.pickupDate,

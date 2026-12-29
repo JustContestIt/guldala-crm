@@ -5,7 +5,7 @@ import { createOrderAction } from "@/app/(main)/actions";
 import { ActionForm, Submit } from "@/components/ActionForm";
 import { LinesEditor } from "@/components/LinesEditor";
 import { Field } from "@/components/ui";
-import { isValidPct, prepaymentAmount, shortages, type Rule } from "@/lib/calc";
+import { agreedProblem, isValidPct, prepaymentAmount, shortages, type Rule } from "@/lib/calc";
 import { dm, dmhm, normalizePhone, num, numbered, prettyPhone, tenge } from "@/lib/format";
 import { computeQuote, type LineState, type ProductOpt } from "@/lib/quote";
 import { balanceDue, hoursFor, negotiableFrom, pctOptions, prepayDiscountTerms, whiteOver, type SeasonSettings } from "@/lib/settings";
@@ -33,7 +33,7 @@ function writeDrafts(all: Saved) {
   localStorage.setItem(DRAFTS, JSON.stringify(all));
   localStorage.removeItem(OLD);
 }
-const EXTRA = { time: "", method: "self_pickup", channel: "whatsapp", commentClient: "", commentInternal: "" };
+const EXTRA = { time: "", method: "self_pickup", channel: "whatsapp", commentClient: "", commentInternal: "", agreedClassic: "", agreedDouble: "" };
 // corporate bouquets (Nikita 15.12.2026): how many, the agreed price of one, one bouquet's varieties with their flowers
 type Bouquets = { count: number; price: number; lines: { key: string; stems: number }[] };
 type Draft = {
@@ -171,7 +171,10 @@ function Form({ draft: d, at, onSave, onDelete, ...p }: Omit<Props, "draft"> & {
   }, [now, blank, onSave]);
   const known = p.clients.some((x) => x.phone === normalizePhone(c.phone));
   const onPhone = (phone: string) => setC((x) => ({ ...x, phone, ...fill(p.clients, phone, x) }));
-  const q = computeQuote({ ...p, lines, pct, manager: true, date: date || null });
+  // the manager's own price of a tulip (Nikita 30.12.2026); an empty field = by the grid
+  const agreed = { classic: x.agreedClassic ? Number(x.agreedClassic) : null, double: x.agreedDouble ? Number(x.agreedDouble) : null };
+  const q = computeQuote({ ...p, lines, pct, manager: true, date: date || null, agreed });
+  const isAgreed = q.rows.some((r) => agreed[r.tulipType] !== null);
   const bouquets = kind === "bouquets";
   const byId = new Map(p.products.map((x) => [x.id, x]));
   const total = bouquets ? bq.count * bq.price : q.total;
@@ -203,8 +206,9 @@ function Form({ draft: d, at, onSave, onDelete, ...p }: Omit<Props, "draft"> & {
   // what is typed is checked while typing, as on the site (call 14.12.2026, photo 3): a wrong number can't make an order
   const phoneBad = !normalizePhone(c.phone);
   const kaspiBad = kaspiOther && !normalizePhone(kaspi);
+  const badPrice = isAgreed && agreedProblem(agreed);
   const warnings = [
-    ...(bouquets ? bqProblems : [...q.problems, ...(q.priced.missing ? ["Нет цены на сегодня — проверьте сетку"] : []), ...q.shortages]),
+    ...(bouquets ? bqProblems : [...q.problems, ...(badPrice ? [badPrice] : []), ...(q.priced.missing ? ["Нет цены на сегодня — проверьте сетку"] : []), ...q.shortages]),
     ...(phoneBad ? ["Телефон клиента: +7 и 10 цифр, например +7 777 123 45 67"] : []),
     ...(kaspiBad ? ["Номер для счёта Kaspi: +7 и 10 цифр"] : []),
     ...(legal && !c.company.trim() ? ["Юр. лицо: укажите название компании"] : []),
@@ -354,7 +358,34 @@ function Form({ draft: d, at, onSave, onDelete, ...p }: Omit<Props, "draft"> & {
         {bouquets ? (
           <BouquetEditor bq={bq} onChange={setBq} products={p.products} />
         ) : (
-          <LinesEditor lines={lines} onChange={setLines} products={p.products} allowAny prices={q.prices} />
+          <>
+            <LinesEditor lines={lines} onChange={setLines} products={p.products} allowAny prices={q.prices} />
+            <section className="card space-y-2">
+              <h2>Договорная цена за тюльпан</h2>
+              <div className="grid grid-cols-2 gap-3">
+                {(
+                  [
+                    ["classic", "agreedClassic", "Классические, ₸ за шт"],
+                    ["double", "agreedDouble", "Пионовидные, ₸ за шт"],
+                  ] as const
+                )
+                  .filter(([type]) => q.rows.some((r) => r.tulipType === type))
+                  .map(([, name, label]) => (
+                    <Field key={name} label={label}>
+                      <input
+                        name={name}
+                        inputMode="numeric"
+                        value={x[name]}
+                        onChange={(e) => setX({ ...x, [name]: e.target.value.replace(/\D/g, "").slice(0, 6) })}
+                        placeholder="по сетке"
+                        className="input text-lg font-semibold"
+                      />
+                    </Field>
+                  ))}
+              </div>
+              <p className="text-sm text-muted">Пусто — цена CRM. Заказ делят на несколько накладных — оформите несколько заказов и поставьте в каждом одну цену.</p>
+            </section>
+          </>
         )}
 
         <section className="card space-y-3">
@@ -472,10 +503,10 @@ function Form({ draft: d, at, onSave, onDelete, ...p }: Omit<Props, "draft"> & {
             </span>
             <span className="text-xl font-bold tabular-nums">{tenge(total - prepayment)}</span>
           </div>
-          {!bouquets && q.priced.validUntil && <p className="px-3 font-semibold">Цена действует до {dm(q.priced.validUntil)}</p>}
-          {!bouquets && q.negotiable && (
+          {!bouquets && !isAgreed && q.priced.validUntil && <p className="px-3 font-semibold">Цена действует до {dm(q.priced.validUntil)}</p>}
+          {!bouquets && !isAgreed && q.negotiable && (
             <p className="px-3 text-sm text-warn">
-              От {num(negotiableFrom(s))} шт цена договорная: здесь цена по сетке, договорённую дайте скидкой на карточке заказа: 1, 2, 5, 10 % или своей суммой.
+              От {num(negotiableFrom(s))} шт цена договорная: здесь цена по сетке, свою впишите выше, в «Договорная цена за тюльпан».
             </p>
           )}
           {!bouquets && pct === 100 && !q.discount.pct && prepayDiscountTerms(s).pct > 0 && (
@@ -514,7 +545,7 @@ function Form({ draft: d, at, onSave, onDelete, ...p }: Omit<Props, "draft"> & {
                 <section className="card space-y-2">
                   <h2>Бронь без предоплаты</h2>
                   <p className="text-sm text-muted">
-                    Цветы отложены на {s.hold_days} дн.{s.price_lock_on === "confirmed" && !bouquets && ", цена по сетке сегодняшнего дня держится всю бронь при любом % предоплаты"}. Не внесут
+                    Цветы отложены на {s.hold_days} дн.{s.price_lock_on === "confirmed" && !bouquets && !isAgreed && ", цена по сетке сегодняшнего дня держится всю бронь при любом % предоплаты"}. Не внесут
                     предоплату — бронь снимется сама, цветы вернутся на склад.
                   </p>
                   <Submit name="start" value="hold" className="w-full">

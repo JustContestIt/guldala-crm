@@ -120,6 +120,13 @@
       "when": 1797510715533,
       "tag": "0016_payment_methods_kaspi",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798572924319,
+      "tag": "0017_agreed_price_waybill_comment",
+      "breakpoints": true
     }
   ]
 }

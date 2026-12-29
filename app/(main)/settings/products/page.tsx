@@ -205,7 +205,14 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="space-y-4">
-      <h1>Склад товаров</h1>
+      <div className="flex items-center justify-between gap-2">
+        <h1>Склад товаров</h1>
+        {season && (
+          <a href="/settings/products/export" className="btn px-3" download>
+            Выгрузить в Excel
+          </a>
+        )}
+      </div>
       {/* which season the packs are counted for, in sight (review 09.11.2026, К5) */}
       <p className={`rounded-xl px-4 py-3 text-lg font-bold ${season ? "bg-mint text-accent-dark" : "bg-warn-bg text-warn"}`}>
         {season ? `Остатки на сезон «${season.name}» · ${SEASON_STATUS[season.status].toLowerCase()}` : "Сезона нет — остатки не считаются"}

@@ -24,6 +24,10 @@ export function describeEvent(e: Ev): string {
       return `${what} ${tenge(p.amount)}${p.method ? `, ${METHOD[p.method] ?? p.method}` : ""}${p.invoiceRef ? `, ${p.invoiceRef}` : ""}${p.paidAt ? `, оплачено ${dmhm(new Date(p.paidAt))}` : ""}${p.receipt ? ", с чеком" : ""}`;
     }
     case "edit":
+      if (p.agreed) {
+        const own = [p.agreed.to.classic && `классические ${tenge(p.agreed.to.classic)}`, p.agreed.to.double && `пионовидные ${tenge(p.agreed.to.double)}`].filter(Boolean);
+        return `${own.length ? `Договорная цена за тюльпан: ${own.join(", ")}` : "Договорная цена снята"}; сумма ${tenge(p.totalFrom)} → ${tenge(p.totalTo)}`;
+      }
       if (p.repriced) return `Цена пересчитана по сетке на ${dm(p.repriced)}: ${tenge(p.totalFrom)} → ${tenge(p.totalTo)}`;
       if (p.discount) return `Скидка ${tenge(p.discount.to)}${p.reason ? `: ${p.reason}` : ""}`;
       if (p.items) return `Состав: ${p.items.from} → ${p.items.to}; сумма ${tenge(p.totalFrom)} → ${tenge(p.totalTo)}`;

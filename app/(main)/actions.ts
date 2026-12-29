@@ -29,6 +29,8 @@ const receiptOf = async (fd: FormData): Promise<o.Receipt | null> => {
   if (f.size > o.RECEIPT_MAX) return { name: f.name, type: f.type, data: Buffer.alloc(o.RECEIPT_MAX + 1) }; // refused there with the size text
   return { name: f.name, type: f.type, data: Buffer.from(await f.arrayBuffer()) };
 };
+// «Договорная цена»: an empty field = by the grid; NaN is refused in services/orders
+const agreedOf = (fd: FormData) => ({ classic: str(fd, "agreedClassic") ? int(fd, "agreedClassic") : null, double: str(fd, "agreedDouble") ? int(fd, "agreedDouble") : null });
 const noOrder: FormState = { error: "Заказ не найден" };
 // The texts say where the card went: they pop up over the board and «Выдача» after the card leaves (review 09.11.2026, К22)
 const CLOSED = "он в колонке «Отменён» на доске";
@@ -75,6 +77,7 @@ export const createOrderAction = logged("Заказ вручную", async (_: F
       commentInternal: str(fd, "commentInternal", 2000),
       channel: oneOf(fd, "channel", ["whatsapp", "instagram", "telegram", "phone", "in_person", "site"], "whatsapp"),
       start,
+      agreed: agreedOf(fd),
       // corporate bouquets (Nikita 15.12.2026): "id:flowers" of one bouquet, how many, the agreed price of one
       ...(fd.get("kind") === "bouquets" && {
         lines: [],
@@ -206,6 +209,12 @@ export const discountAction = logged("Скидка на заказ", async (_: F
   return id ? reply(await o.setDiscount(id, amount, str(fd, "reason", 300), actor), "Скидка сохранена") : noOrder;
 });
 
+export const agreedPriceAction = logged("Договорная цена", async (_: FormState, fd: FormData): Promise<FormState> => {
+  const actor = actorOf(await requireUser());
+  const id = uuid(fd, "id");
+  return id ? reply(await o.setAgreedPrice(id, agreedOf(fd), actor), "Цена изменена, сумма пересчитана") : noOrder;
+});
+
 // Existing lines arrive as qty:<itemId>, additions as parallel addProduct / addPacks lists
 export const editItemsAction = logged("Состав заказа", async (_: FormState, fd: FormData): Promise<FormState> => {
   const actor = actorOf(await requireUser());
@@ -234,7 +243,7 @@ export const commentAction = logged("Комментарий к заказу", as
   await requireUser();
   const id = uuid(fd, "id");
   if (!id) return noOrder;
-  await o.setInternalComment(id, str(fd, "comment", 2000));
+  await o.setComments(id, { commentInternal: str(fd, "comment", 2000), commentWaybill: str(fd, "commentWaybill", 500) });
   return (refresh(), { ok: "Сохранено" });
 });
 
