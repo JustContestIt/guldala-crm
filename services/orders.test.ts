@@ -449,6 +449,33 @@ describe.skipIf(!enabled)("orders service", async () => {
     expect(await typeOf("+77770000012")).toBe("reseller");
   });
 
+  it("parts are paid against the awaited invoice: the rest stays awaited, the last part closes it (8642-1917, 30.12.2026)", async () => {
+    const { id } = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 4 }], start: "invoice" }, actor)); // 24 000 ₸, an invoice for 9 600
+    const card = async () => (await o.orderCard(id))!;
+    const part = { method: "kaspi_invoice" as const, paid: true, invoiceRef: "", note: "" };
+    const [inv] = (await card()).payments;
+
+    ok(await o.recordPayment(id, { ...part, amount: 5_000, note: "Шынар" }, actor)); // «Частичная оплата»: no invoice named
+    let c = await card();
+    expect(c.payments.map((p) => [p.status, p.amount])).toEqual([["paid", 5_000], ["pending", 4_600]]);
+    expect(c.money).toMatchObject({ paid: 5_000, prepaymentDue: 4_600, balance: 19_000 });
+    expect(c.order.status).toBe("confirmed");
+
+    expect((await o.recordPayment(id, { ...part, amount: 19_001, invoiceId: inv.id }, actor)).ok).toBe(false); // more than the order owes
+    ok(await o.recordPayment(id, { ...part, amount: 4_800, note: "Мунара", invoiceId: inv.id }, actor)); // from the invoice's window, a bit over the rest
+    c = await card();
+    expect(c.payments.map((p) => [p.status, p.amount, p.note])).toEqual([["paid", 5_000, "Шынар"], ["paid", 4_800, "Мунара"]]); // nothing left to close by mistake
+    expect(c.money).toMatchObject({ paid: 9_800, prepaymentDue: 0, balance: 14_200 });
+    expect(c.order.status).toBe("prepaid");
+
+    // the window of the closed invoice left open on a phone
+    expect(await o.recordPayment(id, { ...part, amount: 4_800, invoiceId: inv.id }, actor)).toEqual({ ok: false, error: "Счёт уже закрыт — обновите страницу" });
+    ok(await o.recordPayment(id, { ...part, amount: 4_200, method: "cash" }, actor)); // the balance comes in parts too
+    ok(await o.recordPayment(id, { ...part, amount: 10_000, method: "cash" }, actor));
+    expect((await card()).money.balance).toBe(0);
+    ok(await o.issueOrder(id, actor));
+  });
+
   it("the payment window: when the money came, how, the receipt; «На выдаче» only paid in full (17.12.2026)", async () => {
     const { id } = ok(await o.createOrder({ ...base, lines: [{ productId: pink, qtyPacks: 4 }], start: "hold" }, actor)); // 24 000 ₸, 40 % = 9 600
     const at = new Date("2026-12-15T09:30:00Z");

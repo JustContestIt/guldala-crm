@@ -124,7 +124,8 @@ const itemRows = (d: Db, orderId: string | string[]) =>
 
 export type ItemRow = Awaited<ReturnType<typeof itemRows>>[number];
 
-const paysOf = (d: Db, orderId: string) => d.select().from(payments).where(eq(payments.orderId, orderId)).orderBy(asc(payments.createdAt));
+// by the time the money came, what is still awaited last: the card and the waybill list the parts in this order
+const paysOf = (d: Db, orderId: string) => d.select().from(payments).where(eq(payments.orderId, orderId)).orderBy(asc(payments.paidAt), asc(payments.updatedAt));
 
 type StockLine = { productId: string; name: string; qtyStems: number; packSize: number };
 
@@ -499,14 +500,20 @@ function paidWhen(at: Date | undefined, now: Date) {
   return at;
 }
 
-export type PaymentInput = { amount: number; method: PayMethod; paid: boolean; invoiceRef: string; note: string; paidAt?: Date; receipt?: Receipt | null };
+// `invoiceId`: the awaited Kaspi invoice the payment window was opened for
+export type PaymentInput = { amount: number; method: PayMethod; paid: boolean; invoiceRef: string; note: string; paidAt?: Date; receipt?: Receipt | null; invoiceId?: string };
 
 // Spec §5.3 «Отметить оплату»: a paid payment, or a Kaspi invoice issued and awaited (pending).
 // «Счёт выставлен» for a booking's prepayment is told to the client in WhatsApp right away (10.12.2026); a payment that
-// moves the order to «Предоплачен» is told by the status hook
+// moves the order to «Предоплачен» is told by the status hook.
+// Money that comes while a Kaspi invoice is awaited is paid against it: a part leaves the rest awaited, the last part closes it with
+// its own sum. Order 8642-1917 (30.12.2026): two parts came, the invoice stayed open and got marked paid on top of them
 export async function recordPayment(orderId: string, p: PaymentInput, actor: Actor) {
   const r = await mutate(orderId, async (tx, o) => {
-    if (!PAYABLE.includes(o.status)) fail(`Заказ в статусе «${STATUS_LABEL[o.status]}» — оплату не принять`);
+    const inv = p.paid ? (await paysOf(tx, o.id)).find((x) => x.status === "pending" && x.method !== "online") : undefined;
+    if (p.invoiceId && p.invoiceId !== inv?.id) fail("Счёт уже закрыт — обновите страницу");
+    // an awaited invoice's money is a fact: taken for a lapsed hold too
+    if (!PAYABLE.includes(o.status) && !(inv && o.status === "expired")) fail(`Заказ в статусе «${STATUS_LABEL[o.status]}» — оплату не принять`);
     if (!Number.isInteger(p.amount) || p.amount <= 0) fail("Сумма — целое число тенге больше нуля");
     o = await reprice(tx, o, actor);
     const m = money(o.total, o.prepaymentPct, await paysOf(tx, o.id));
@@ -514,20 +521,20 @@ export async function recordPayment(orderId: string, p: PaymentInput, actor: Act
     const now = new Date();
     const at = p.paid ? paidWhen(p.paidAt, now) : null;
     if (p.receipt) checkReceipt(p.receipt);
-    const [pay] = await tx
-      .insert(payments)
-      .values({
-        orderId: o.id,
-        kind: o.status === "confirmed" ? "prepayment" : "balance",
-        method: p.method,
-        status: p.paid ? "paid" : "pending",
-        amount: p.amount,
-        invoiceRef: p.invoiceRef || null,
-        paidAt: at,
-        recordedBy: actor.id,
-        note: p.note,
-      })
-      .returning();
+    const closes = !!inv && p.amount >= inv.amount;
+    const row = {
+      orderId: o.id,
+      kind: inv?.kind ?? (o.status === "confirmed" ? ("prepayment" as const) : ("balance" as const)),
+      method: p.method,
+      status: p.paid ? ("paid" as const) : ("pending" as const),
+      amount: p.amount,
+      invoiceRef: p.invoiceRef || (closes && inv.invoiceRef) || null,
+      paidAt: at,
+      recordedBy: actor.id,
+      note: p.note,
+    };
+    if (inv && !closes) await tx.update(payments).set({ amount: inv.amount - p.amount }).where(eq(payments.id, inv.id));
+    const [pay] = closes ? await tx.update(payments).set(row).where(eq(payments.id, inv.id)).returning() : await tx.insert(payments).values(row).returning();
     if (p.receipt) await saveReceipt(tx, pay.id, p.receipt);
     await log(tx, o.id, actor, "payment", {
       payload: { paymentId: pay.id, amount: pay.amount, method: pay.method, status: pay.status, invoiceRef: pay.invoiceRef, paidAt: at, receipt: !!p.receipt },

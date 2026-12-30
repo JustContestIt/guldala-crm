@@ -34,7 +34,7 @@ function NextStep({ r, invoice, ready }: { r: OrderListRow; invoice?: { id: stri
       </ActionForm>
     );
   if (r.status === "confirmed")
-    // an invoice already sent is the payment to close — a second record would pay twice
+    // an invoice already sent: the money is recorded against it, whole or in part
     return invoice ? (
       <PayForm orderId={r.id} amount={invoice.amount} invoice={invoice} label="Счёт оплачен" title={`${r.number}: счёт оплачен`} className={btn} />
     ) : payReady(r) ? (

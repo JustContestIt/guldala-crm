@@ -21,7 +21,9 @@ const nowLocal = () => new Date(Date.now() + 5 * 3_600_000).toISOString().slice(
 
 // The payment window (Алиям 17.12.2026): how much, how (Kaspi QR / transfer / invoice, cash, bank details), when the money came, and the receipt.
 // One window for the board card's button, a card dropped on «Предоплачен» / «Полностью оплачен» (DragBoard clicks the
-// button in [data-pay]) and the order card. An awaited invoice is closed for its own sum: a second record would pay twice.
+// button in [data-pay]) and the order card. The sum is what really came: a part of an awaited Kaspi invoice leaves the rest awaited
+// (Nikita 30.12.2026, services/orders recordPayment). A card payment is closed for its own sum, the bank's callback names it.
+// No `amount` = the manager types it («Частичная оплата»)
 export function PayForm({
   orderId,
   amount,
@@ -31,12 +33,13 @@ export function PayForm({
   className = "btn-primary",
 }: {
   orderId: string;
-  amount: number;
+  amount?: number;
   invoice?: { id: string; amount: number; method: string };
   label: string;
   title?: string;
   className?: string;
 }) {
+  const online = invoice?.method === "online";
   return (
     <div data-pay className="contents">
       <Sheet
@@ -48,19 +51,23 @@ export function PayForm({
           if (at) at.value = at.max = nowLocal();
         }}
       >
-        <ActionForm toast action={invoice ? invoiceAction : paymentAction}>
-          {invoice ? (
+        <ActionForm toast action={online ? invoiceAction : paymentAction}>
+          {invoice && online ? (
             <>
               <input type="hidden" name="paymentId" value={invoice.id} />
               <p className="text-sm">
-                {invoice.method === "online" ? "Оплата картой" : "Счёт Kaspi"} на <b className="tabular-nums">{tenge(invoice.amount)}</b>
+                Оплата картой на <b className="tabular-nums">{tenge(invoice.amount)}</b>
               </p>
             </>
           ) : (
             <>
               <input type="hidden" name="id" value={orderId} />
-              <Field label="Сумма, ₸">
+              {invoice && <input type="hidden" name="invoiceId" value={invoice.id} />}
+              <Field label="Сколько пришло, ₸">
                 <input name="amount" inputMode="numeric" defaultValue={amount} className="input tabular-nums" required />
+                <span className="mt-1 block text-xs text-muted">
+                  {invoice ? `Выставлен счёт на ${tenge(invoice.amount)}. ` : ""}Если пришла только часть, впишите её сумму: остальное останется к оплате.
+                </span>
               </Field>
               <fieldset>
                 <legend className="label">Способ</legend>
@@ -70,7 +77,7 @@ export function PayForm({
                       key={v}
                       className="btn last:col-span-2 has-checked:border-accent has-checked:bg-mint has-checked:font-semibold has-checked:text-accent-dark has-focus-visible:outline-2 has-focus-visible:outline-accent"
                     >
-                      <input type="radio" name="method" value={v} defaultChecked={i === 0} className="sr-only" />
+                      <input type="radio" name="method" value={v} defaultChecked={invoice ? v === invoice.method : i === 0} className="sr-only" />
                       {l}
                     </label>
                   ))}
@@ -82,7 +89,7 @@ export function PayForm({
             <input type="datetime-local" name="paidAt" className="input" required />
           </Field>
           <ReceiptField />
-          {!invoice && (
+          {!online && (
             <Field label="Заметка">
               <input name="note" className="input" />
             </Field>

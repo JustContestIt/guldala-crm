@@ -73,8 +73,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       />
     </section>
   );
-  const payDefault = o.status === "confirmed" && m.prepaymentDue > 0 ? m.prepaymentDue : m.balance;
-  // a Kaspi invoice already sent (or a card payment the client started on the site) is the payment to close in one tap — a second record would pay twice
+  // a Kaspi invoice already sent (or a card payment the client started on the site): the money that comes is recorded against it
   const invoice = payments.find((p) => p.status === "pending");
   const agreed = (o.agreedClassic ?? o.agreedDouble) !== null;
   const issuable = o.status === "prepaid" || o.status === "ready";
@@ -319,9 +318,9 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         {["confirmed", "prepaid", "ready", "issued"].includes(o.status) && m.balance > 0 && (
           <PayForm
             orderId={o.id}
-            amount={payDefault}
-            label={o.status === "confirmed" || issuable ? "Другая оплата" : "Отметить оплату"}
-            title={o.status === "confirmed" || issuable ? "Другая сумма или способ оплаты" : "Отметить оплату"}
+            amount={o.status === "issued" ? m.balance : undefined}
+            label={o.status === "issued" ? "Отметить оплату" : "Частичная оплата"}
+            title={o.status === "issued" ? "Отметить оплату" : "Частичная оплата"}
             className=""
           />
         )}

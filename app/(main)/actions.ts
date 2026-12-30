@@ -154,6 +154,7 @@ export const paymentAction = logged("Оплата или счёт", async (_: Fo
       note: str(fd, "note", 300),
       paidAt: paidAtOf(fd),
       receipt: paid ? await receiptOf(fd) : null,
+      invoiceId: uuid(fd, "invoiceId") || undefined,
     },
     actor,
   );
