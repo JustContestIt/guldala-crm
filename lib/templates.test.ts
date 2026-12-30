@@ -68,6 +68,16 @@ describe("orderText", () => {
     expect(orderText("booking", { ...o, holdUntil: null, prepaymentDue: 0, paid: 42_000, balance: 0 })).toContain("Заказ оплачен полностью.");
   });
 
+  it("a booking with a part of the prepayment in has no end date (30.12.2026)", () => {
+    const part = { ...o, holdUntil: null, paid: 5_000, prepaymentDue: 11_800, balance: 37_000 };
+    const t = orderText("booking", part);
+    expect(t).toContain("*Подтверждение заказа T-2027-0042*");
+    expect(t).toMatch(/Предоплата 40 %: \*16\s800\s₸\*, получено \*5\s000\s₸\*\n/);
+    expect(t).toMatch(/Цветы отложены за вами\. До полной предоплаты осталось \*11\s800\s₸\*/);
+    expect(orderText("booking", { ...part, invoice: 11_800 })).toMatch(/Счёт Kaspi на \*11\s800\s₸\* [^]*ждём оплату\. Цветы отложены за вами\.$/);
+    for (const k of ["booking", "payment_reminder"] as const) expect(orderText(k, part)).not.toMatch(/[Бб]ронь|вернутся в продажу/);
+  });
+
   it("the rest is due by the season's day, and an order without prepayment says so (call 14.12.2026)", () => {
     const due = { ...o, balanceDue: "2027-02-15" };
     expect(orderText("booking", { ...due, holdUntil: null, prepaymentDue: 0, paid: 16_800, balance: 25_200 })).toMatch(/Остаток: \*25\s200\s₸\*, до 15\.02\.2027, не позже/);

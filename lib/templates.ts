@@ -33,7 +33,7 @@ export type OrderView = {
   priceDay: string | null; // the grid day the price is by: the lock day or today; null = an agreed price
   prepayOff: number; // % off for a 100 % prepayment well before pickup (review 12.11.2026, Ц2); 0 = none
   phone: string;
-  holdUntil: Date | null; // only while the order is a running hold (`confirmed`)
+  holdUntil: Date | null; // only while the order is a running hold (`confirmed`, nothing paid yet)
   pickupDate: string | null;
   pickupTime: string | null;
   pickupMethod: "self_pickup" | "delivery";
@@ -61,12 +61,16 @@ const Q = "Готовы внести предоплату?";
 const HOW = "Напишите сюда, и менеджер выставит счёт Kaspi";
 const ASK = `${Q} ${HOW}`;
 
+// A booking with a part of its prepayment in: the flowers stay put aside with no end date (Nikita 30.12.2026)
+export const partPaid = (o: Pick<OrderView, "paid" | "prepaymentDue">) => o.paid > 0 && o.prepaymentDue > 0;
+
 export function orderText(key: OrderTemplate, o: OrderView): string {
   const pickup = o.pickupDate ? `${dmy(o.pickupDate)}${o.pickupTime ? ` ${hhmm(o.pickupTime)}` : ""}` : null;
   switch (key) {
     case "booking": {
       // what happened, not a quote (review 09.11.2026, К31): a hold, an awaited invoice, a prepayment taken; `new` is only received
-      const booked = o.prepaymentDue === 0 || !!o.holdUntil;
+      const part = partPaid(o);
+      const booked = o.prepaymentDue === 0 || !!o.holdUntil || part;
       const hold = o.holdUntil ? dmyhm(o.holdUntil) : "—";
       const paid = o.balance > 0 ? null : "Заказ оплачен полностью.";
       const money =
@@ -74,16 +78,18 @@ export function orderText(key: OrderTemplate, o: OrderView): string {
           ? ["Без предоплаты.", paid ?? `Оплата: *${tenge(o.balance)}*, ${rest(o)}`]
           : o.prepaymentDue === 0
             ? [`Предоплата ${o.pct} %: *${tenge(o.paid)}*, получена.`, paid ?? `Остаток: *${tenge(o.balance)}*, ${rest(o)}`]
-            : [`Предоплата ${o.pct} %: *${tenge(o.prepayment)}*`, `Остаток: *${tenge(o.total - o.prepayment)}*, ${rest(o)}`];
+            : [`Предоплата ${o.pct} %: *${tenge(o.prepayment)}*${part ? `, получено *${tenge(o.paid)}*` : ""}`, `Остаток: *${tenge(o.total - o.prepayment)}*, ${rest(o)}`];
       // the question ends the message in bold: inside the hold paragraph it got lost (Алиям 16.12.2026)
       const next =
         o.prepaymentDue === 0
           ? null
           : o.invoice > 0
-            ? `Счёт Kaspi на *${tenge(o.invoice)}* (предоплата ${o.pct} %) выставлен на номер ${o.phone}, ждём оплату. Бронь до *${hold}*.`
-            : o.holdUntil
-              ? `Бронь до *${hold}*. Чтобы её закрепить, внесите предоплату ${o.pct} % — *${tenge(o.prepaymentDue)}*: наличными или по счёту Kaspi на номер ${o.phone}.${byCard(o)} Без предоплаты бронь снимется сама.\n\n*${Q}* ${HOW}.`
-              : `Проверим наличие и подтвердим бронь.\n\n*${Q}* ${HOW} на номер ${o.phone}.`;
+            ? `Счёт Kaspi на *${tenge(o.invoice)}* (предоплата ${o.pct} %) выставлен на номер ${o.phone}, ждём оплату. ${part ? "Цветы отложены за вами." : `Бронь до *${hold}*.`}`
+            : part
+              ? `Цветы отложены за вами. До полной предоплаты осталось *${tenge(o.prepaymentDue)}*: наличными или по счёту Kaspi на номер ${o.phone}.${byCard(o)}\n\n*${Q}* ${HOW}.`
+              : o.holdUntil
+                ? `Бронь до *${hold}*. Чтобы её закрепить, внесите предоплату ${o.pct} % — *${tenge(o.prepaymentDue)}*: наличными или по счёту Kaspi на номер ${o.phone}.${byCard(o)} Без предоплаты бронь снимется сама.\n\n*${Q}* ${HOW}.`
+                : `Проверим наличие и подтвердим бронь.\n\n*${Q}* ${HOW} на номер ${o.phone}.`;
       return [
         booked ? `*Подтверждение заказа ${o.number}*\nGuldala Tulpan${o.priceDay ? `, цены на ${dmy(o.priceDay)}` : ""}` : `*Заказ ${o.number} принят*`,
         [
@@ -105,6 +111,7 @@ export function orderText(key: OrderTemplate, o: OrderView): string {
         o.invoice > 0
           ? `Счёт Kaspi на ${tenge(o.invoice)} выставлен на номер ${o.phone}: оплатите его в приложении Kaspi.`
           : `Предоплата ${tenge(o.prepaymentDue)} по счёту Kaspi.${byCard(o)} ${ASK}.`;
+      if (partPaid(o)) return `Напоминаем по заказу ${o.number}: получили ${tenge(o.paid)}, цветы отложены за вами, до полной предоплаты осталось ${tenge(o.prepaymentDue)}. ${pay}`;
       return `Напоминаем по заказу ${o.number}: бронь держится до ${o.holdUntil ? dmyhm(o.holdUntil) : "—"}. ${pay} После срока цветы вернутся в продажу.`;
     }
     // the rest by the season's day (call 14.12.2026); goes by itself a few days before it (services/confirmations.ts)

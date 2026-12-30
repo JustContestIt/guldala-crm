@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { clients, conversations, orderItems, orders } from "@/db/schema";
 import { callbackUrl, paymentProvider } from "@/integrations/payments";
 import { availableStems, dueOnline, type TulipType } from "@/lib/calc";
-import { almatyDay, dm, hhmm, normalizePhone, tenge } from "@/lib/format";
+import { almatyDay, dm, hhmm, normalizePhone, PHONE_ERROR, tenge } from "@/lib/format";
 import { balanceDue, DEFAULT_SETTINGS, doublePrice, negotiableFrom, pctOptions, prepayDiscountTerms, whiteEvery } from "@/lib/settings";
 import { inTurn } from "@/lib/inturn";
 import { varietyNames } from "@/lib/slug";
@@ -16,7 +16,6 @@ import { sendMessage, whatsappConversation } from "./messages";
 import { createOrder, openOnlinePayment, orderCard, orderView, type Channel, type OrderCardData } from "./orders";
 
 const DAY = 86_400_000;
-const PHONE_ERROR = "Телефон: казахстанский номер, +7 и 10 цифр";
 
 // GET /public/season/current — the open season as the site shows it: the grid, stock in words
 export async function seasonCurrent() {
@@ -212,7 +211,7 @@ export async function orderByToken(token: string) {
     orderNumber: o.number,
     status: o.status,
     asOf: new Date().toISOString(), // the CRM's clock, so «days left» doesn't depend on the visitor's
-    holdUntil: o.status === "confirmed" ? o.holdUntil : null,
+    holdUntil: view.holdUntil,
     prepaymentPct: o.prepaymentPct,
     prepayOff: view.prepayOff, // the prices below are this % off for a 100 % prepayment (review 12.11.2026, Ц4)
     items: items.map((i) => ({ productId: i.productId, color: i.color ?? "", type: i.tulipType, packs: i.qtyPacks, stems: i.qtyStems, pricePerStem: i.unitPrice, sum: i.lineTotal })),
@@ -271,6 +270,8 @@ export async function createPrefill(phone: string) {
   return { ok: true as const, url: `${process.env.SITE_URL ?? ""}/tulpan/sorta?c=${token}&utm_source=whatsapp&utm_medium=chat` };
 }
 
+export const siteTakes = (phone: string) => phone.startsWith("+77");
+
 // GET /public/prefill/{token}: contacts for the site's form; null = unknown or older than 30 days
 export async function prefill(token: string) {
   const [row] = await db
@@ -278,7 +279,8 @@ export async function prefill(token: string) {
     .from(conversations)
     .innerJoin(clients, eq(clients.id, conversations.clientId))
     .where(and(eq(conversations.prefillToken, token), gt(conversations.prefillTokenAt, new Date(Date.now() - 30 * DAY))));
-  return row ? { client: { name: row.name, company: row.company ?? "", phone: row.phone } } : null;
+  // the site's phone field takes +7 7… only and would squeeze another number into that mask
+  return row ? { client: { name: row.name, company: row.company ?? "", phone: siteTakes(row.phone) ? row.phone : "" } } : null;
 }
 
 const SEGMENT = {

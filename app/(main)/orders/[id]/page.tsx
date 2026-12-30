@@ -161,12 +161,10 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <span className="text-muted">К оплате</span>
           <b className="tabular-nums">{tenge(m.balance)}</b>
         </div>
-        {o.status === "confirmed" && o.holdUntil && (
+        {o.status === "confirmed" && (view.holdUntil || m.paid > 0) && (
           <div className="flex justify-between">
-            <span className="text-muted">Бронь до</span>
-            <b>
-              {dmhm(o.holdUntil)} · {left(o.holdUntil)}
-            </b>
+            <span className="text-muted">Бронь{view.holdUntil && " до"}</span>
+            <b>{view.holdUntil ? `${dmhm(view.holdUntil)} · ${left(view.holdUntil)}` : "не снимется: часть оплачена"}</b>
           </div>
         )}
         <div className="flex justify-between">
@@ -304,10 +302,10 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           </ActionForm>
         )}
 
-        {o.status === "confirmed" && o.holdUntil && (
+        {view.holdUntil && (
           <ActionForm action={extendHoldAction}>
             <input type="hidden" name="id" value={o.id} />
-            <input type="hidden" name="until" value={localInput(new Date(o.holdUntil.getTime() + s.hold_days * 86_400_000))} />
+            <input type="hidden" name="until" value={localInput(new Date(view.holdUntil.getTime() + s.hold_days * 86_400_000))} />
             <Submit className="w-full">Продлить бронь на {s.hold_days} дн.</Submit>
           </ActionForm>
         )}

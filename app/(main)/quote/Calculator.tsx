@@ -6,7 +6,7 @@ import { ActionForm, Submit } from "@/components/ActionForm";
 import { LinesEditor } from "@/components/LinesEditor";
 import { Field } from "@/components/ui";
 import { agreedProblem, isValidPct, prepaymentAmount, shortages, type Rule } from "@/lib/calc";
-import { dm, dmhm, normalizePhone, num, numbered, prettyPhone, tenge } from "@/lib/format";
+import { dm, dmhm, kaspiPhone, normalizePhone, num, numbered, PHONE_RULE, prettyPhone, tenge } from "@/lib/format";
 import { computeQuote, type LineState, type ProductOpt } from "@/lib/quote";
 import { balanceDue, hoursFor, negotiableFrom, pctOptions, prepayDiscountTerms, whiteOver, type SeasonSettings } from "@/lib/settings";
 
@@ -205,11 +205,11 @@ function Form({ draft: d, at, onSave, onDelete, ...p }: Omit<Props, "draft"> & {
 
   // what is typed is checked while typing, as on the site (call 14.12.2026, photo 3): a wrong number can't make an order
   const phoneBad = !normalizePhone(c.phone);
-  const kaspiBad = kaspiOther && !normalizePhone(kaspi);
+  const kaspiBad = kaspiOther && !kaspiPhone(kaspi);
   const badPrice = isAgreed && agreedProblem(agreed);
   const warnings = [
     ...(bouquets ? bqProblems : [...q.problems, ...(badPrice ? [badPrice] : []), ...(q.priced.missing ? ["Нет цены на сегодня — проверьте сетку"] : []), ...q.shortages]),
-    ...(phoneBad ? ["Телефон клиента: +7 и 10 цифр, например +7 777 123 45 67"] : []),
+    ...(phoneBad ? [`Телефон клиента: ${PHONE_RULE}`] : []),
     ...(kaspiBad ? ["Номер для счёта Kaspi: +7 и 10 цифр"] : []),
     ...(legal && !c.company.trim() ? ["Юр. лицо: укажите название компании"] : []),
   ];
@@ -268,7 +268,7 @@ function Form({ draft: d, at, onSave, onDelete, ...p }: Omit<Props, "draft"> & {
               type="tel"
               inputMode="tel"
               autoComplete="off"
-              maxLength={18}
+              maxLength={24}
               value={c.phone}
               onChange={(e) => onPhone(e.target.value.replace(/[^\d+\s()-]/g, ""))}
               placeholder="+7 777 000 00 00"
@@ -277,7 +277,7 @@ function Form({ draft: d, at, onSave, onDelete, ...p }: Omit<Props, "draft"> & {
               required
             />
           </Field>
-          {c.phone && phoneBad && <p className="text-sm text-up">Номер: +7 и 10 цифр, например +7 777 123 45 67</p>}
+          {c.phone && phoneBad && <p className="text-sm text-up">Номер: {PHONE_RULE}</p>}
           {known && <p className="text-sm text-accent">Клиент уже есть в базе</p>}
           <div className="grid grid-cols-2 gap-3">
             <Field label="Имя">

@@ -48,6 +48,13 @@ describe("confirmationLetter", () => {
     expect(text).not.toMatch(/\n\n\n/);
   });
 
+  it("a booking with a part of the prepayment in has no deadline (30.12.2026)", () => {
+    const { subject, text } = letter({ ...order, holdUntil: null, paid: 5_000, prepaymentDue: 67_000, balance: 175_000 });
+    expect(subject).toBe("Заказ T-2027-0042: бронь, часть предоплаты получена");
+    expect(text).toContain("Получили 5 000 ₸, цветы отложены за вами.\nДо полной предоплаты 40 % осталось 67 000 ₸: ответьте");
+    expect(text).not.toMatch(/снимется|до этого срока/);
+  });
+
   it("a booking with an awaited Kaspi invoice says what is awaited instead of «внесите предоплату»", () => {
     const { subject, text } = letter({ ...order, invoice: 72_000 });
     expect(subject).toBe("Заказ T-2027-0042: бронь, ожидаем оплату");

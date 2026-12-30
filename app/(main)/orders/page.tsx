@@ -9,7 +9,7 @@ import { ScrollTop } from "@/components/ScrollTop";
 import { db } from "@/db";
 import { seasons } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
-import { balanceOf, COL_HINT, COL_LABEL, colOf, dueOf, groupBoard, left, paidLine, payReady, pickupOf, waiting, whenOf, type Col } from "@/lib/board";
+import { balanceOf, COL_HINT, COL_LABEL, colOf, dueOf, groupBoard, holdEnd, left, paidLine, payReady, pickupOf, waiting, whenOf, type Col } from "@/lib/board";
 import { dmhm, prettyPhone, tenge } from "@/lib/format";
 import { DROP_LABEL } from "@/lib/status";
 import { currentSeason } from "@/services/catalog";
@@ -258,7 +258,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                       {waiting(r) && <p className="text-muted">{waiting(r)}</p>}
                       {invoiceOf.has(r.id) && <p className="font-semibold text-warn">Ожидается оплата · {tenge(invoiceOf.get(r.id)!.amount)}</p>}
                       {payReady(r) && !invoiceOf.has(r.id) && <p className="font-semibold text-accent-dark">Клиент готов оплатить: выставьте счёт</p>}
-                      {r.status === "confirmed" && r.holdUntil && <p className="font-semibold text-up">бронь: {left(r.holdUntil)}</p>}
+                      {holdEnd(r) && <p className="font-semibold text-up">бронь: {left(holdEnd(r)!)}</p>}
                     </Link>
                     <NextStep r={r} invoice={invoiceOf.get(r.id)} ready={ready} />
                   </div>

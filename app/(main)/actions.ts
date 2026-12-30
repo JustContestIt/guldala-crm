@@ -3,7 +3,7 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser, type User } from "@/lib/auth";
-import { dm, normalizePhone } from "@/lib/format";
+import { dm, kaspiPhone } from "@/lib/format";
 import { day, hm, int, oneOf, str, uuid, type FormState } from "@/lib/form";
 import { messaging } from "@/integrations/messaging";
 import { CLIENT_TYPES, updateClient, type ClientType } from "@/services/clients";
@@ -53,7 +53,7 @@ export const createOrderAction = logged("Заказ вручную", async (_: F
   const start = str(fd, "start");
   if (start !== "hold" && start !== "invoice" && start !== "paid") return { error: "Выберите: бронь, наличные или счёт Kaspi" };
   // the same lines a site order carries in its comment (call 14.12.2026): who the invoice is for and the Kaspi number
-  const kaspi = fd.has("kaspiPhone") ? normalizePhone(str(fd, "kaspiPhone", 30)) : undefined;
+  const kaspi = fd.has("kaspiPhone") ? kaspiPhone(str(fd, "kaspiPhone", 30)) : undefined;
   if (kaspi === null) return { error: "Номер для счёта Kaspi: +7 и 10 цифр" };
   const company = str(fd, "company", 150);
   const legal = fd.get("legal") === "legal";

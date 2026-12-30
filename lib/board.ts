@@ -18,6 +18,8 @@ export type WaitRow = {
 export const payReady = (r: { status: Status; payReadyAt: Date | null }) => !!r.payReadyAt && (r.status === "new" || r.status === "confirmed");
 
 export const balanceOf = (r: WaitRow) => Math.max(0, r.total - r.paid);
+// When a booking lapses by itself; one with money on it doesn't (Nikita 30.12.2026)
+export const holdEnd = (r: Pick<WaitRow, "status" | "paid" | "holdUntil">) => (r.status === "confirmed" && r.paid <= 0 ? r.holdUntil : null);
 export const dueOf = (r: WaitRow) => Math.max(0, prepaymentAmount(r.total, r.prepaymentPct) - r.paid);
 // An issued order shows the moment it was handed out, not the planned pickup (Nikita 17.12.2026)
 type When = Pick<WaitRow, "pickupDate" | "pickupTime" | "issuedAt">;
@@ -33,7 +35,7 @@ export function waiting(r: WaitRow) {
     case "new":
       return "ждём подтверждения";
     case "confirmed":
-      return `предоплата ${tenge(dueOf(r))} до ${r.holdUntil ? dmhm(r.holdUntil) : "—"}`;
+      return r.paid > 0 ? `до предоплаты ещё ${tenge(dueOf(r))}, бронь не снимется` : `предоплата ${tenge(dueOf(r))} до ${r.holdUntil ? dmhm(r.holdUntil) : "—"}`;
     case "prepaid":
     case "ready":
       return pickup ? `выдача ${pickup}` : "дата выдачи не задана";

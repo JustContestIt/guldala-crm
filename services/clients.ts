@@ -2,7 +2,7 @@
 import { and, asc, desc, eq, ilike, inArray, lt, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assistantRuns, clients, conversations, messages, orderItems, orders, products, seasons } from "@/db/schema";
-import { almatyDay, normalizeEmail, normalizePhone, prettyPhone } from "@/lib/format";
+import { almatyDay, normalizeEmail, normalizePhone, PHONE_ERROR, prettyPhone } from "@/lib/format";
 import { toXlsx } from "@/lib/xlsx";
 import type { Season } from "./catalog";
 import { packsSql } from "./orders";
@@ -79,7 +79,7 @@ export type ClientInput = { phone: string; name: string; company: string; client
 // «+ Клиент»: by hand; a known phone is not a second client
 export async function createClient(c: ClientInput) {
   const phone = normalizePhone(c.phone);
-  if (!phone) return { ok: false as const, error: "Телефон: казахстанский номер, +7 и 10 цифр" };
+  if (!phone) return { ok: false as const, error: PHONE_ERROR };
   const [row] = await db
     .insert(clients)
     .values({ phone, name: c.name.trim(), company: c.company.trim() || null, clientType: c.clientType, notes: c.notes.trim(), source: "manual" })
@@ -122,7 +122,7 @@ const fieldOf = (head: string) => (Object.keys(IMPORT_FIELDS) as ImportField[]).
 // «Цветочный магазин» in any case → flower_shop; the old «Перекупщик» too. Anything else (as «Физ. лицо») → «Новый»
 const TYPE_BY_LABEL = new Map<string, ClientType>([...Object.entries(CLIENT_TYPES).map(([k, v]) => [plain(v), k as ClientType] as const), ["перекупщик", "reseller"]]);
 
-const PHONE_IN_TEXT = /(?<!\d)(?:\+?7|8)[\s()-]*\d(?:[\s()-]*\d){9}(?!\d)/;
+const PHONE_IN_TEXT = /(?<!\d)(?:(?:\+?7|8)[\s()-]*\d(?:[\s()-]*\d){9}|\+[1-689](?:[\s()-]*\d){9,14})(?!\d)/;
 const cellsOf = (line: string) =>
   line
     .split(line.includes("\t") ? "\t" : line.includes(";") ? ";" : ",")
@@ -132,7 +132,7 @@ export const textTable = (text: string) => text.split(/\r?\n/).map(cellsOf);
 
 export type ImportRow = { phone: string; name: string; company: string; email: string | null; clientType: ClientType | null; notes: string };
 
-// One client per row with a Kazakhstan number. Under a header row (two known heads or more, no phone) the cells go by
+// One client per row with a phone. Under a header row (two known heads or more, no phone) the cells go by
 // their columns; without one, the phone sits in any column and the name and shop follow in the order they come.
 // The phone is looked for in its column, then in every cell: in the 1C list it sits under «БИН/ИИН»
 export function parseClients(table: string[][]) {
@@ -157,7 +157,7 @@ export function parseClients(table: string[][]) {
     if (!phone) {
       const found = cells.map(fieldOf);
       if (new Set(found.filter(Boolean)).size < 2) {
-        skipped++; // a title, a group line («Клиент») or a line without a Kazakhstan number
+        skipped++; // a title, a group line («Клиент») or a line without a phone
         continue;
       }
       const c: Partial<Record<ImportField, number>> = {};
@@ -191,7 +191,7 @@ export function parseClients(table: string[][]) {
 // set while it is «Новый»: Tatiana's data stays
 export async function importClients(table: string[][]) {
   const { rows, skipped, columns } = parseClients(table);
-  if (!rows.length) return { ok: false as const, error: "Не нашли ни одного телефона +7… — проверьте файл или текст" };
+  if (!rows.length) return { ok: false as const, error: "Не нашли ни одного телефона — проверьте файл или текст: +7 и 10 цифр, номера других стран с «+»" };
   let added = 0;
   let updated = 0;
   for (const r of rows) {

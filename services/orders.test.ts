@@ -362,6 +362,21 @@ describe.skipIf(!enabled)("orders service", async () => {
     expect(order.holdUntil!.getTime()).toBeGreaterThan(Date.now() + 2 * 86_400_000);
   });
 
+  it("a booking with a part of the prepayment on it doesn't lapse (30.12.2026)", async () => {
+    const { id } = ok(await o.createOrder({ ...base, phone: "+996 555 123 456", lines: [{ productId: red, qtyPacks: 5 }], start: "hold" }, actor)); // a number from another country
+    ok(await o.recordPayment(id, { amount: 5_000, method: "cash", paid: true, invoiceRef: "", note: "" }, actor));
+    await db.update(s.orders).set({ holdUntil: new Date(Date.now() - 1000) }).where(eq(s.orders.id, id));
+    expect(await o.expireHolds()).toBe(0);
+    expect(await statusOf(id)).toBe("confirmed");
+    expect((await available(seasonId)).get(red)).toBe(0); // the flowers stay put aside
+    const card = (await o.orderCard(id))!;
+    expect(card.client.phone).toBe("+996555123456");
+    expect(o.orderView(card)).toMatchObject({ holdUntil: null, paid: 5_000 }); // no «бронь до» with a day gone by
+    // the money given back: an ordinary booking again
+    await db.delete(s.payments).where(eq(s.payments.orderId, id));
+    expect(await o.expireHolds()).toBe(1);
+  });
+
   it("«Вручную» skips «Новый»: a hold, an awaited Kaspi invoice, a cash prepayment (К28)", async () => {
     const lines = [{ productId: pink, qtyPacks: 4 }]; // 24 000 ₸, 40 % = 9 600
     const hold = ok(await o.createOrder({ ...base, lines, start: "hold", email: " Aigul@Mail.KZ " }, actor));

@@ -25,7 +25,8 @@ import {
   type Status,
   type TulipType,
 } from "@/lib/calc";
-import { almatyDay, dm, normalizeEmail, normalizePhone, num, prettyPhone, tenge } from "@/lib/format";
+import { almatyDay, dm, normalizeEmail, normalizePhone, num, PHONE_ERROR, prettyPhone, tenge } from "@/lib/format";
+import { holdEnd } from "@/lib/board";
 import { balanceDue, doublePrice, hoursFor, negotiableFrom, whiteOver } from "@/lib/settings";
 import { canMove, PAYABLE, STATUS_LABEL } from "@/lib/status";
 import { paymentProvider, type PayResult } from "@/integrations/payments";
@@ -74,12 +75,13 @@ async function setStatus(tx: Db, o: Order, to: Status, actor: Actor | null, set:
 }
 
 // confirmed holds whose time ran out → expired, freeing the flowers. Lazy before each operation now, cron at stage 4.
+// A booking with money on it stays (Nikita 30.12.2026): only the manager cancels it
 export async function expireHolds(d: Db = db) {
   return d.transaction(async (tx) => {
     const rows = await tx
       .update(orders)
       .set({ status: "expired" })
-      .where(and(eq(orders.status, "confirmed"), lt(orders.holdUntil, new Date())))
+      .where(and(eq(orders.status, "confirmed"), lt(orders.holdUntil, new Date()), sql`${paidSql} <= 0`))
       .returning({ id: orders.id });
     if (rows.length)
       await tx.insert(orderEvents).values(
@@ -259,7 +261,7 @@ export type NewOrder = {
 // Spec §5.3: price by today's grid; `new` (the operator confirms) unless `start` books it at once; short of stock is refused for the site and for a booking
 export function createOrder(input: NewOrder, actor: Actor | null) {
   return run<{ id: string; number: string; status: Status; shortages: string[] }>(async () => {
-    const phone = normalizePhone(input.phone) ?? fail("Телефон: казахстанский номер, +7 и 10 цифр");
+    const phone = normalizePhone(input.phone) ?? fail(PHONE_ERROR);
     const email = normalizeEmail(input.email ?? "");
     if (email === undefined) fail("Почта: проверьте адрес, например name@mail.kz");
     if (input.start === "paid" && !actor) fail("Наличные принимает оператор");
@@ -892,7 +894,7 @@ export function orderView({ order: o, client, items, payments: pays, season, mon
     priceDay: (o.agreedClassic ?? o.agreedDouble) !== null ? null : almatyDay(o.priceLockedAt ?? new Date()),
     prepayOff: (o.agreedClassic ?? o.agreedDouble) !== null ? 0 : prepayDiscountPct(season.settings, o.prepaymentPct, almatyDay(o.priceLockedAt ?? new Date()), o.pickupDate),
     phone: prettyPhone(client.phone),
-    holdUntil: o.status === "confirmed" ? o.holdUntil : null,
+    holdUntil: holdEnd({ status: o.status, paid: m.paid, holdUntil: o.holdUntil }),
     pickupDate: o.pickupDate,
     pickupTime: o.pickupTime,
     pickupMethod: o.pickupMethod,
@@ -954,7 +956,7 @@ export async function orderList(f: { seasonId: string; statuses: Status[]; q: st
     )
     // next deadline: a running hold, otherwise the pickup day (a prepaid order's old hold_until means nothing)
     .orderBy(
-      sql`coalesce(case when ${orders.status} = 'confirmed' then ${orders.holdUntil} end, ${orders.pickupDate}::timestamptz) asc nulls last`,
+      sql`coalesce(case when ${orders.status} = 'confirmed' and ${paidSql} <= 0 then ${orders.holdUntil} end, ${orders.pickupDate}::timestamptz) asc nulls last`,
       desc(orders.createdAt),
     );
 }

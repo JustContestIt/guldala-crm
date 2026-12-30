@@ -15,7 +15,7 @@ export default async function NewClientPage() {
       <h1>Новый клиент</h1>
       <ActionForm action={createClientAction} className="card grid grid-cols-2 gap-3">
         <Field label="Телефон (WhatsApp)" className="col-span-2">
-          <input name="phone" type="tel" inputMode="tel" placeholder="+7 777 000 00 00" className="input" required />
+          <input name="phone" type="tel" inputMode="tel" placeholder="+7 777 000 00 00 или +996 555 000 000" className="input" required />
         </Field>
         <Field label="Имя">
           <input name="name" className="input" />

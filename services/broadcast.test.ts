@@ -29,15 +29,17 @@ describe.skipIf(!enabled)("client base and broadcasts", async () => {
       "87010000002\tЕрлан\tРоза",
       "Дана +7 (701) 000-00-03",
       "8 701 000 00 04, , Тюльпан",
+      "Азиз +998 (90) 123-45-67",
       "без телефона",
     ].join("\n");
-    expect(await cl.importClients(cl.textTable(text))).toEqual({ ok: true, added: 2, updated: 1, same: 1, skipped: 2, columns: "" });
+    expect(await cl.importClients(cl.textTable(text))).toEqual({ ok: true, added: 3, updated: 1, same: 1, skipped: 2, columns: "" });
     const rows = await db.select().from(s.clients).orderBy(asc(s.clients.phone));
     expect(rows.map((r) => [r.phone, r.name, r.company, r.source, r.clientType])).toEqual([
       ["+77010000001", "Айгуль", "Цветы на Абая", "order", "flower_shop"],
       ["+77010000002", "Ерлан", "Роза", "inbound_message", "flower_shop"],
       ["+77010000003", "Дана", null, "import", "new"],
       ["+77010000004", "", "Тюльпан", "import", "new"], // an empty name cell keeps the shop in its column
+      ["+998901234567", "Азиз", null, "import", "new"],
     ]);
     expect(await cl.importClients(cl.textTable("просто текст"))).toMatchObject({ ok: false });
   });

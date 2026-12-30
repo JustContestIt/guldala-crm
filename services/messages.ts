@@ -2,7 +2,7 @@
 import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { appState, clients, conversations, messages, orderEvents } from "@/db/schema";
-import { normalizePhone } from "@/lib/format";
+import { normalizePhone, PHONE_ERROR } from "@/lib/format";
 import { CHANNEL_STATE, chatAllowed, messaging, type InMessage, type MessagingProvider, type Webhook } from "@/integrations/messaging";
 import { transcribe } from "@/integrations/openai";
 import { techAlert } from "./notify";
@@ -59,7 +59,7 @@ async function deliver(m: Outgoing, actor: Actor | null, provider: MessagingProv
 export async function sendMessage(input: SendInput, actor: Actor | null, provider: MessagingProvider = messaging()) {
   const phone = normalizePhone(input.phone);
   const text = input.text.trim();
-  if (!phone) return { ok: false as const, error: "Телефон: казахстанский номер, +7 и 10 цифр" };
+  if (!phone) return { ok: false as const, error: PHONE_ERROR };
   if (!text) return { ok: false as const, error: "Пустое сообщение" };
 
   // the manager answered: the chat leaves «Ждут менеджера»; her own words (not a template) quiet the bot, as from the phone.

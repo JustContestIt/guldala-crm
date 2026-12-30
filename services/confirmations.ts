@@ -12,7 +12,7 @@ import { confirmationLetter, LETTER_STATUSES } from "@/lib/letters";
 import { orderText, type OrderTemplate } from "@/lib/templates";
 import { sendMessage } from "./messages";
 import { techAlert } from "./notify";
-import { expireHolds, orderCard, orderView, type Actor } from "./orders";
+import { expireHolds, orderCard, orderView, paidSql, type Actor } from "./orders";
 import { letterPdf } from "./pdf";
 
 // The letter for the order as it stands, or why there is none; the PDF of the order card is the same text
@@ -154,6 +154,7 @@ export async function sendExpiredNotices(now = new Date()) {
       and(
         eq(orders.status, "expired"),
         gt(orders.holdUntil, new Date(now.getTime() - 24 * HOUR)),
+        sql`${paidSql} <= 0`, // money recorded after it ran out: the manager resumes it, no «предоплату мы не получили»
         notTold("hold_expired", orders.createdAt),
         sql`not exists (select 1 from orders o2 where o2.client_id = ${orders.clientId} and o2.id <> ${orders.id}
           and o2.created_at > ${orders.holdUntil} and o2.status not in ('expired', 'cancelled'))`,

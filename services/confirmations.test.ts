@@ -184,6 +184,19 @@ describe.skipIf(!enabled)("order confirmation by e-mail", async () => {
     expect(await kinds()).toEqual(["pickup_reminder", "pickup_reminder", "balance_reminder"]); // the client is at the counter: no message
   });
 
+  it("a part of the prepayment is in: reminded of the rest without «бронь до», never «Бронь снята» (30.12.2026)", async () => {
+    const row = await placed(await site(false));
+    expect((await o.confirmOrder(row.id, actor)).ok).toBe(true);
+    expect((await o.recordPayment(row.id, { amount: 5_000, method: "cash", paid: true, invoiceRef: "", note: "" }, actor)).ok).toBe(true);
+    const at = (h: number) => new Date(`${almatyDay(new Date())}T${String(h).padStart(2, "0")}:30:00+05:00`);
+    await db.update(s.orders).set({ holdUntil: new Date(at(12).getTime() + 3_600_000) });
+    expect(await sendReminders(at(12))).toBe(1);
+    expect((await told()).at(-1)![1]).toMatch(/^Напоминаем по заказу \S+: получили 5\s000\s₸, цветы отложены за вами, до полной предоплаты осталось 4\s600\s₸\. Предоплата/);
+    await db.update(s.orders).set({ holdUntil: new Date(Date.now() - 3_600_000) });
+    expect(await sendExpiredNotices(at(12))).toBe(0);
+    expect(await statusOf(row.id)).toBe("confirmed");
+  });
+
   it("«Бронь снята» once after a booking runs out, in the daytime, within a day; not to who booked again", async () => {
     const at = (h: number) => new Date(`${almatyDay(new Date())}T${String(h).padStart(2, "0")}:30:00+05:00`);
     const gone = await placed(await site(false));

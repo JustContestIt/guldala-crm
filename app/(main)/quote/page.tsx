@@ -69,9 +69,9 @@ async function Created({ id }: { id: string }) {
     o.status === "prepaid"
       ? `Предоплата ${tenge(view.paid)} принята`
       : view.invoice > 0
-        ? `Ожидается оплата счёта Kaspi ${tenge(view.invoice)} · бронь до ${o.holdUntil ? dmhm(o.holdUntil) : "—"}`
-        : o.holdUntil && o.status === "confirmed"
-          ? `Бронь до ${dmhm(o.holdUntil)}`
+        ? `Ожидается оплата счёта Kaspi ${tenge(view.invoice)}${view.holdUntil ? ` · бронь до ${dmhm(view.holdUntil)}` : ""}`
+        : view.holdUntil
+          ? `Бронь до ${dmhm(view.holdUntil)}`
           : null;
   return (
     <div className="space-y-4">

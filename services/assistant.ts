@@ -13,7 +13,7 @@ import { toCsv } from "@/lib/csv";
 import { inTurn } from "@/lib/inturn";
 import { addDays, almatyDay, dm, dmhm, dmyhm, numbered, prettyPhone, tenge } from "@/lib/format";
 import { num, obj, str } from "@/lib/json";
-import { balanceOf, dueOf } from "@/lib/board";
+import { balanceOf, dueOf, holdEnd } from "@/lib/board";
 import { computeQuote, type ProductOpt } from "@/lib/quote";
 import { balanceDue, doublePrice, negotiableFrom, prepayDiscountTerms, whiteEvery } from "@/lib/settings";
 import { STATUS_LABEL } from "@/lib/status";
@@ -22,7 +22,7 @@ import { currentSeason, productOpts, seasonRules, tulips, type Season } from "./
 import { mutedByMessage, sendDraft, type Inbound } from "./messages";
 import { notifyManager, handoffAlert, techAlert, waitAlert } from "./notify";
 import { markPayReady, paidSql, setPrepaymentPct } from "./orders";
-import { createPrefill, createSiteOrder, seasonCurrent } from "./public";
+import { createPrefill, siteTakes, createSiteOrder, seasonCurrent } from "./public";
 import { COLORS, readState, saveState, type Color } from "./settings";
 
 // clients send two or three messages in a row: one answer to all of them; on prod they add the next one 11–14 s later (16.12.2026)
@@ -259,7 +259,7 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
         .update(conversations)
         .set({ followUpAt: at11(addDays(almatyDay(new Date()), 1)), followUpNote: "Давал ссылку на каталог: узнай, получилось ли оформить заказ, нужна ли помощь" })
         .where(and(eq(conversations.id, c.conversationId), isNull(conversations.followUpAt)));
-    return { url: r.url };
+    return { url: r.url, ...(!siteTakes(c.phone) && { note: "Форма заказа на сайте принимает только казахстанский номер, у клиента другой: по ссылке он смотрит сорта, а заказ оформи здесь, в чате" }) };
   },
 
   async follow_up(a, c) {
@@ -359,10 +359,11 @@ async function instructions(season: Season) {
 
 // Where the order's money stands, for the talk about the prepayment (10.12.2026)
 function payState(o: Parameters<typeof dueOf>[0] & { invoice: number }, due: string | null) {
-  const hold = o.holdUntil ? `, бронь до ${dmhm(o.holdUntil)}` : "";
+  const end = holdEnd(o);
+  const hold = end ? `, бронь до ${dmhm(end)}` : o.paid > 0 ? `, оплачено ${tenge(o.paid)}, бронь не снимется` : "";
   if (o.status === "new") return `предоплата ${o.prepaymentPct} % — ${tenge(dueOf(o))} не внесена, бронь ещё не подтверждена менеджером`;
   if (o.status !== "confirmed") return balanceOf(o) > 0 ? `оплачено ${tenge(o.paid)}, остаток ${tenge(balanceOf(o))} ${due ? `до ${dm(due)}` : "при получении"}` : "оплачен полностью";
-  return o.invoice ? `счёт Kaspi на ${tenge(o.invoice)} выставлен, ждём оплату${hold}` : `предоплата ${o.prepaymentPct} % — ${tenge(dueOf(o))} не внесена${hold}`;
+  return o.invoice ? `счёт Kaspi на ${tenge(o.invoice)} выставлен, ждём оплату${hold}` : `предоплата ${o.prepaymentPct} % — ${o.paid > 0 ? "ещё " : ""}${tenge(dueOf(o))} не внесена${hold}`;
 }
 
 // What changes from chat to chat goes first in the input, after the cached instructions

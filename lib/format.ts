@@ -34,10 +34,20 @@ export const addDays = (day: string, n: number) => {
   return d.toISOString().slice(0, 10);
 };
 
-// Kazakhstan numbers only: +7 / 8 / 7 followed by 10 digits → "+77771006667"; null otherwise
+// E.164 or null. +7 / 8 / 7 followed by 10 digits → "+77771006667"; another country's number (Nikita 30.12.2026) only with its
+// «+»: without it a БИН or ИИН in an imported table would be a phone. «+87…» is a mistyped «87…», no country has it
 export function normalizePhone(s: string): string | null {
-  const m = /^(?:\+?7|8)(\d{10})$/.exec(s.replace(/[\s()-]/g, ""));
-  return m ? `+7${m[1]}` : null;
+  const t = s.replace(/[\s()-]/g, "");
+  const m = /^(?:\+?7|8)(\d{10})$/.exec(t);
+  return m ? `+7${m[1]}` : /^\+(?!87)[1-689]\d{9,14}$/.test(t) ? t : null; // shortcut: 10–15 digits, each country's own length isn't checked
+}
+export const PHONE_RULE = "+7 и 10 цифр, номер другой страны — с «+» и кодом, например +996 555 123 456";
+export const PHONE_ERROR = `Телефон: ${PHONE_RULE}`;
+
+// The number a Kaspi invoice goes to: +7 only
+export function kaspiPhone(s: string) {
+  const p = normalizePhone(s);
+  return p?.startsWith("+7") ? p : null;
 }
 
 // " Aigul@Mail.KZ " → "aigul@mail.kz"; "" → null (no address); undefined when it isn't an address

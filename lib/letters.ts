@@ -2,7 +2,7 @@
 // and when the order becomes «Бронь» or «Предоплачен», and again on «Отправить ещё раз». A confirmation, not a receipt; the order page on the site has the rest.
 import type { Status } from "./calc";
 import { dmy, dmyhm, hhmm, num, tenge } from "./format";
-import { DELIVERY_NOTE, PLACE, recipe, type OrderView } from "./templates";
+import { DELIVERY_NOTE, partPaid, PLACE, recipe, type OrderView } from "./templates";
 
 export type LetterOrder = OrderView & {
   name: string;
@@ -20,23 +20,25 @@ export function confirmationLetter(o: LetterOrder): { subject: string; text: str
   const request = o.status === "new";
   const booked = o.status === "confirmed";
   const hold = o.holdUntil ? dmyhm(o.holdUntil) : "";
+  const part = partPaid(o); // no end date: the booking stays (Nikita 30.12.2026)
+  const kept = part ? `Получили ${tenge(o.paid)}, цветы отложены за вами.` : `Цветы отложены за вами до ${hold}.`;
   const subject = request
     ? `Заказ ${o.number}: заявка получена`
     : booked
-      ? `Заказ ${o.number}: ${o.invoice ? "бронь, ожидаем оплату" : `бронь до ${hold}`}`
+      ? `Заказ ${o.number}: ${o.invoice ? "бронь, ожидаем оплату" : part ? "бронь, часть предоплаты получена" : `бронь до ${hold}`}`
       : `Заказ ${o.number} оформлен, предоплата получена`;
   const state = request
     ? [`Проверим наличие и подтвердим бронь в WhatsApp на номер ${o.phone}, цены зафиксируем в день подтверждения.`]
     : booked
     ? o.invoice
       ? [
-          `Цветы отложены за вами до ${hold}.`,
+          kept,
           `Ожидаем оплату счёта Kaspi на ${tenge(o.invoice)}: он придёт в приложение Kaspi на номер ${o.phone}. Как только оплата поступит, заказ будет оформлен.`,
         ]
       : [
           // the client picks the % at checkout (client 17.12.2026): no list of every % to choose from any more
-          `Цветы отложены за вами до ${hold}. ${o.priceDay ? `Цены по сетке на ${dmy(o.priceDay)}` : "Договорную цену"} держим до этого срока.`,
-          `Чтобы закрепить бронь, внесите предоплату ${o.pct} % — ${tenge(o.prepaymentDue)}: ответьте на это письмо или напишите нам в WhatsApp, выставим счёт Kaspi на номер ${o.phone}. Без предоплаты бронь снимется ${hold}, цветы вернутся в продажу.`,
+          part ? kept : `${kept} ${o.priceDay ? `Цены по сетке на ${dmy(o.priceDay)}` : "Договорную цену"} держим до этого срока.`,
+          `${part ? `До полной предоплаты ${o.pct} % осталось` : `Чтобы закрепить бронь, внесите предоплату ${o.pct} % —`} ${tenge(o.prepaymentDue)}: ответьте на это письмо или напишите нам в WhatsApp, выставим счёт Kaspi на номер ${o.phone}.${part ? "" : ` Без предоплаты бронь снимется ${hold}, цветы вернутся в продажу.`}`,
           o.payUrl && `Предоплату ${o.pct} % можно внести картой онлайн на странице заказа: ${o.payUrl}`,
         ].filter((x): x is string => !!x)
     : [
