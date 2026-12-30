@@ -22,7 +22,7 @@ import { currentSeason, productOpts, seasonRules, tulips, type Season } from "./
 import { mutedByMessage, sendDraft, type Inbound } from "./messages";
 import { notifyManager, handoffAlert, techAlert, waitAlert } from "./notify";
 import { markPayReady, paidSql, setPrepaymentPct } from "./orders";
-import { createPrefill, siteTakes, createSiteOrder, seasonCurrent } from "./public";
+import { createPrefill, createSiteOrder, seasonCurrent } from "./public";
 import { COLORS, readState, saveState, type Color } from "./settings";
 
 // clients send two or three messages in a row: one answer to all of them; on prod they add the next one 11–14 s later (16.12.2026)
@@ -259,7 +259,7 @@ const RUN: Record<string, (a: Args, c: Ctx) => Promise<unknown>> = {
         .update(conversations)
         .set({ followUpAt: at11(addDays(almatyDay(new Date()), 1)), followUpNote: "Давал ссылку на каталог: узнай, получилось ли оформить заказ, нужна ли помощь" })
         .where(and(eq(conversations.id, c.conversationId), isNull(conversations.followUpAt)));
-    return { url: r.url, ...(!siteTakes(c.phone) && { note: "Форма заказа на сайте принимает только казахстанский номер, у клиента другой: по ссылке он смотрит сорта, а заказ оформи здесь, в чате" }) };
+    return { url: r.url };
   },
 
   async follow_up(a, c) {

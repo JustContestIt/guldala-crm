@@ -270,8 +270,6 @@ export async function createPrefill(phone: string) {
   return { ok: true as const, url: `${process.env.SITE_URL ?? ""}/tulpan/sorta?c=${token}&utm_source=whatsapp&utm_medium=chat` };
 }
 
-export const siteTakes = (phone: string) => phone.startsWith("+77");
-
 // GET /public/prefill/{token}: contacts for the site's form; null = unknown or older than 30 days
 export async function prefill(token: string) {
   const [row] = await db
@@ -279,8 +277,7 @@ export async function prefill(token: string) {
     .from(conversations)
     .innerJoin(clients, eq(clients.id, conversations.clientId))
     .where(and(eq(conversations.prefillToken, token), gt(conversations.prefillTokenAt, new Date(Date.now() - 30 * DAY))));
-  // the site's phone field takes +7 7… only and would squeeze another number into that mask
-  return row ? { client: { name: row.name, company: row.company ?? "", phone: siteTakes(row.phone) ? row.phone : "" } } : null;
+  return row ? { client: { name: row.name, company: row.company ?? "", phone: row.phone } } : null;
 }
 
 const SEGMENT = {
