@@ -98,7 +98,7 @@ async function Created({ id }: { id: string }) {
       <section className="card space-y-2">
         <div className="flex items-center justify-between gap-3">
           <h2>Подтверждение клиенту</h2>
-          <a href={`/orders/${o.id}/pdf`} target="_blank" className="btn min-h-9 shrink-0 text-xs">
+          <a href={`/orders/${o.id}/pdf?t=${new Date().getTime()}`} target="_blank" className="btn min-h-9 shrink-0 text-xs">
             PDF
           </a>
         </div>

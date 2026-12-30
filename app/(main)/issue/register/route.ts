@@ -2,7 +2,7 @@ import { requireUser } from "@/lib/auth";
 import { almatyDay, dmy, prettyPhone } from "@/lib/format";
 import { toXlsx } from "@/lib/xlsx";
 import { issuedBetween } from "@/services/orders";
-import { registerPdf } from "@/services/pdf";
+import { pdfResponse, registerPdf } from "@/services/pdf";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -43,7 +43,5 @@ export async function GET(req: Request) {
     });
   }
   const pdf = await registerPdf({ title, rows: list });
-  return new Response(new Uint8Array(pdf), {
-    headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="guldala-register-${from}-${to}.pdf"` },
-  });
+  return pdfResponse(pdf, `guldala-register-${from}-${to}`);
 }

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { splitLabel, waybillPdf } from "./pdf";
+import { describe, expect, it, vi } from "vitest";
+import { pdfResponse, splitLabel, waybillPdf } from "./pdf";
 
 describe("накладная", () => {
   it("splits the shelf number off the label, and draws a PDF: two copies, a page each", async () => {
@@ -32,4 +32,16 @@ describe("накладная", () => {
     // a long order breaks between the rows, once per copy (17 varieties made 10 pages, 28 made 60 — 29.12.2026)
     for (const n of [17, 28]) expect(pages(await waybillPdf({ ...order, lines: Array(n).fill(order.lines[0]) }))).toBe(4);
   });
+});
+
+// Android Chrome shows the first PDF it saw under a name again and again (work phone, 30.12.2026)
+it("every PDF opened in the browser has a name of its own and isn't stored", () => {
+  vi.useFakeTimers({ now: new Date("2026-12-30T10:07:05Z") });
+  const name = () => pdfResponse(Buffer.from("%PDF"), "nakladnaya-8642-1917").headers.get("content-disposition");
+  const first = name();
+  expect(first).toBe('inline; filename="nakladnaya-8642-1917_30-12-2026-15-07-5.pdf"');
+  vi.advanceTimersByTime(1000);
+  expect(name()).not.toBe(first);
+  expect(pdfResponse(Buffer.from("%PDF"), "x").headers.get("cache-control")).toBe("private, no-store");
+  vi.useRealTimers();
 });

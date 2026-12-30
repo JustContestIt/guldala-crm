@@ -10,7 +10,8 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   return new Response(new Uint8Array(r.data), {
     headers: {
       "content-type": r.type, // one of RECEIPT_TYPES: no HTML or SVG is ever served from here
-      "content-disposition": `inline; filename="receipt"; filename*=UTF-8''${encodeURIComponent(r.name)}`,
+      // the payment's id in the name: banks call every receipt the same, and a phone shows the first one it saw (services/pdf.ts, pdfResponse)
+      "content-disposition": `inline; filename="receipt-${paymentId.slice(0, 8)}"; filename*=UTF-8''${encodeURIComponent(`${paymentId.slice(0, 8)}-${r.name}`)}`,
       "x-content-type-options": "nosniff",
       "cache-control": "private, max-age=3600",
     },

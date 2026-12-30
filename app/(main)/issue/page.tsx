@@ -134,6 +134,7 @@ export default async function IssuePage({ searchParams }: { searchParams: Promis
         <h2>Реестр выданных заказов</h2>
         <p className="text-sm text-muted">По дню, когда заказ фактически выдан. Накладная, клиент, телефон и сумма; внизу число накладных и общая сумма. За один день — одна и та же дата в обоих полях.</p>
         <form action="/issue/register" target="_blank" className="grid grid-cols-2 gap-3">
+          <input type="hidden" name="t" value={new Date().getTime()} />
           <Field label="С">
             <input type="date" name="from" defaultValue={today} className="input" required />
           </Field>

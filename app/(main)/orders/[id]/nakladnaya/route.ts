@@ -2,7 +2,7 @@ import { requireUser } from "@/lib/auth";
 import { almatyDay, dmy, dmyhm, hhmm, prettyPhone } from "@/lib/format";
 import { DELIVERY_NOTE, PLACE } from "@/lib/templates";
 import { orderCard } from "@/services/orders";
-import { waybillPdf } from "@/services/pdf";
+import { pdfResponse, waybillPdf } from "@/services/pdf";
 
 const METHOD = { kaspi_invoice: "Kaspi счёт", kaspi_qr: "Kaspi QR", kaspi_transfer: "Kaspi перевод", cash: "наличные", bank_transfer: "безнал по реквизитам", online: "картой онлайн" } as const;
 
@@ -35,8 +35,5 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     comment: o.commentWaybill,
     balance: m.balance,
   });
-  return new Response(new Uint8Array(pdf), {
-    // no-store: a phone's browser must not show the copy it saved before the last payment (order 8150-8325, 29.12.2026)
-    headers: { "content-type": "application/pdf", "cache-control": "private, no-store", "content-disposition": `inline; filename="nakladnaya-${o.number}.pdf"` },
-  });
+  return pdfResponse(pdf, `nakladnaya-${o.number}`);
 }

@@ -189,7 +189,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         <div className="flex items-center justify-between gap-3">
           <h2>Состав</h2>
           {/* printed for the warehouse: varieties by their shelf number (management 15.12.2026) */}
-          <a href={`/orders/${o.id}/nakladnaya`} target="_blank" className="btn min-h-9 shrink-0 text-xs">
+          <a href={`/orders/${o.id}/nakladnaya?t=${new Date().getTime()}`} target="_blank" className="btn min-h-9 shrink-0 text-xs">
             Накладная
           </a>
         </div>
@@ -457,7 +457,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <div className="flex items-center justify-between gap-3">
             <h2>Письмо-подтверждение</h2>
             {/* the same text as a file, to send in WhatsApp (review 12.11.2026, П3) */}
-            <a href={`/orders/${o.id}/pdf`} target="_blank" className="btn min-h-9 shrink-0 text-xs">
+            <a href={`/orders/${o.id}/pdf?t=${new Date().getTime()}`} target="_blank" className="btn min-h-9 shrink-0 text-xs">
               PDF
             </a>
           </div>

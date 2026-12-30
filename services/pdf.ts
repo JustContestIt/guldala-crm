@@ -3,7 +3,7 @@
 // Noto Sans has Cyrillic, the Kazakh letters and ₸ (assets/fonts, SIL OFL); next.config traces it into the image
 import { join } from "node:path";
 import PDFDocument from "pdfkit";
-import { num, tenge } from "@/lib/format";
+import { dmyhm, num, tenge } from "@/lib/format";
 
 const FONTS = join(process.cwd(), "assets/fonts");
 const REGULAR = join(FONTS, "NotoSans-Regular.ttf");
@@ -250,6 +250,20 @@ function waybillCopy(doc: PDFKit.PDFDocument, w: Waybill, copy: string) {
     .text("подпись                     расшифровка", L + W / 2 + 78, y + 16)
     .fillColor("black");
 }
+
+// Every PDF opened in the browser goes through here. Android Chrome's viewer keeps the first file it saw under a name and shows it
+// again whatever the cache headers say (work phone, 30.12.2026; not in incognito), so each one gets a name of its own, to the second;
+// the links add ?t= for the phones that go by the address
+export const pdfResponse = (file: Buffer, name: string) => {
+  const at = new Date();
+  return new Response(new Uint8Array(file), {
+    headers: {
+      "content-type": "application/pdf",
+      "cache-control": "private, no-store",
+      "content-disposition": `inline; filename="${name}_${dmyhm(at).replace(/\D/g, "-")}-${at.getSeconds()}.pdf"`,
+    },
+  });
+};
 
 export type Register = { title: string; rows: { number: string; who: string; phone: string; total: number }[] };
 
