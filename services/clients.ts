@@ -314,13 +314,39 @@ export async function clientCard(id: string) {
   return { client, orders: list };
 }
 
-export async function updateClient(id: string, patch: { name: string; company: string; email: string; clientType: ClientType; notes: string }) {
+// The card's form. A new phone (Nikita 31.12.2026: ordered with one number, uses another) keeps the orders and the chats: they
+// hang on the client. When the new number is another card's already (the client ordered with one and writes from the other),
+// `taken` says whose, and with `merge` that card goes into this one: what is filled in here wins
+export async function updateClient(
+  id: string,
+  { phone: typed, ...patch }: { phone?: string; name: string; company: string; email: string; clientType: ClientType; notes: string },
+  merge = false,
+) {
   const email = normalizeEmail(patch.email);
   if (email === undefined) return { ok: false as const, error: "Почта: проверьте адрес, например name@mail.kz" };
-  const r = await db
-    .update(clients)
-    .set({ ...patch, company: patch.company || null, email })
-    .where(eq(clients.id, id))
-    .returning({ id: clients.id });
-  return r.length ? { ok: true as const } : { ok: false as const, error: "Клиент не найден" };
+  const phone = typed === undefined ? undefined : normalizePhone(typed);
+  if (phone === null) return { ok: false as const, error: PHONE_ERROR };
+  return db.transaction(async (tx) => {
+    const [me] = await tx.select().from(clients).where(eq(clients.id, id)).for("update");
+    if (!me) return { ok: false as const, error: "Клиент не найден" };
+    const set = { ...patch, company: patch.company || null, email, phone: phone ?? me.phone };
+    const [other] = set.phone === me.phone ? [] : await tx.select().from(clients).where(eq(clients.phone, set.phone)).for("update");
+    if (other && !merge) {
+      const n = await tx.$count(orders, eq(orders.clientId, other.id));
+      return { ok: false as const, error: "Этот номер уже у другого клиента", taken: { phone: other.phone, who: [other.company, other.name].filter(Boolean).join(", "), orders: n } };
+    }
+    if (other) {
+      // updated_at stays: «Новый» on the board compares it with the client's last message
+      await tx.update(orders).set({ clientId: id, updatedAt: sql`${orders.updatedAt}` }).where(eq(orders.clientId, other.id));
+      await tx.update(conversations).set({ clientId: id }).where(eq(conversations.clientId, other.id));
+      await tx.delete(clients).where(eq(clients.id, other.id));
+      set.name ||= other.name;
+      set.company ||= other.company;
+      set.email ??= other.email;
+      set.notes = [set.notes, other.notes].filter(Boolean).join("\n");
+      if (set.clientType === "new") set.clientType = other.clientType;
+    }
+    await tx.update(clients).set(set).where(eq(clients.id, id));
+    return { ok: true as const, merged: !!other, was: set.phone === me.phone ? null : me.phone, phone: set.phone };
+  });
 }

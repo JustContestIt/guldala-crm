@@ -3,7 +3,7 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser, type User } from "@/lib/auth";
-import { dm, kaspiPhone } from "@/lib/format";
+import { dm, kaspiPhone, prettyPhone } from "@/lib/format";
 import { day, hm, int, oneOf, str, uuid, type FormState } from "@/lib/form";
 import { messaging } from "@/integrations/messaging";
 import { CLIENT_TYPES, updateClient, type ClientType } from "@/services/clients";
@@ -252,14 +252,25 @@ export const clientAction = logged("Карточка клиента", async (_: 
   await requireUser();
   const id = uuid(fd, "id");
   if (!id) return { error: "Клиент не найден" };
-  const r = await updateClient(id, {
-    name: str(fd, "name", 100),
-    company: str(fd, "company", 150),
-    email: str(fd, "email", 200),
-    clientType: oneOf(fd, "clientType", Object.keys(CLIENT_TYPES) as ClientType[], "flower_shop"),
-    notes: str(fd, "notes", 2000),
-  });
-  return reply(r, "Сохранено");
+  const phone = str(fd, "phone", 30);
+  const r = await updateClient(
+    id,
+    {
+      phone: phone === str(fd, "phoneWas", 30) ? undefined : phone, // untouched: a page opened before a change elsewhere doesn't bring the old number back
+      name: str(fd, "name", 100),
+      company: str(fd, "company", 150),
+      email: str(fd, "email", 200),
+      clientType: oneOf(fd, "clientType", Object.keys(CLIENT_TYPES) as ClientType[], "flower_shop"),
+      notes: str(fd, "notes", 2000),
+    },
+    fd.get("confirmed") === "1",
+  );
+  if (r.ok) return (refresh(), { ok: ["Сохранено", r.merged && "карточки объединены", r.was && `номер был ${prettyPhone(r.was)}, теперь ${prettyPhone(r.phone)}`].filter(Boolean).join(", ") });
+  if (!("taken" in r)) return { error: r.error };
+  const { phone: number, who, orders } = r.taken;
+  return {
+    confirm: `Номер ${prettyPhone(number)} уже есть в базе: ${who || "клиент без имени"}, заказов: ${orders}.\n\nОбъединить карточки? Заказы, переписка и заметки перейдут в эту карточку, вторая исчезнет. Разделить их обратно нельзя.`,
+  };
 });
 
 // «Ссылка для заказа» in the Composer: the site form with this client's contacts filled in

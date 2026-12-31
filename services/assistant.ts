@@ -534,9 +534,15 @@ async function reply(m: Inbound, deps: ReplyDeps, a: AssistantSettings, season: 
     const why = await stale(m);
     if (why) return silent(run, why);
     const past = await history(m.conversationId);
-    const greet = await greeting(m.conversationId, m.clientId, past);
+    // the card's phone, not the chat's number: after a change of phone an order goes to the same client
+    const [who] = await db
+      .select({ id: clients.id, phone: clients.phone })
+      .from(conversations)
+      .innerJoin(clients, eq(clients.id, conversations.clientId))
+      .where(eq(conversations.id, m.conversationId));
+    const greet = await greeting(m.conversationId, who.id, past);
     const followUp = deps.followUp ?? null;
-    const c: Ctx = { season, mode, clientId: m.clientId, conversationId: m.conversationId, phone: `+${m.chatId}`, acted: false, greet, followUp, takeOver: !!deps.takeOver };
+    const c: Ctx = { season, mode, clientId: who.id, conversationId: m.conversationId, phone: who.phone, acted: false, greet, followUp, takeOver: !!deps.takeOver };
     // one follow-up per pause: the one being sent can't book another
     const tools = TOOLS.filter((t) => (mode === "auto" || t.name !== "create_order") && !(followUp !== null && t.name === "follow_up"));
     const input: ResponseInputItem[] = [{ role: "developer", content: await context(c) }, ...past];
@@ -629,8 +635,8 @@ export async function waitingClients(now = new Date(), deps: { model?: Model; pr
 export const RUN_FILTERS = ["error", "silent", "handoff"] as const;
 export type RunFilter = (typeof RUN_FILTERS)[number];
 
-// The run journal, newest first: all chats on «Настройки → Ассистент» (with a filter), one chat in the client card
-export async function runLog({ conversationId, only, limit = 50 }: { conversationId?: string; only?: RunFilter; limit?: number }) {
+// The run journal, newest first: all chats on «Настройки → Ассистент» (with a filter), one client's in their card
+export async function runLog({ clientId, only, limit = 50 }: { clientId?: string; only?: RunFilter; limit?: number }) {
   return db
     .select({ run: assistantRuns, clientId: clients.id, name: clients.name, company: clients.company, phone: clients.phone, message: messages.text })
     .from(assistantRuns)
@@ -639,7 +645,7 @@ export async function runLog({ conversationId, only, limit = 50 }: { conversatio
     .innerJoin(clients, eq(clients.id, conversations.clientId))
     .where(
       and(
-        conversationId ? eq(assistantRuns.conversationId, conversationId) : undefined,
+        clientId ? eq(clients.id, clientId) : undefined,
         only === "handoff" ? sql`${assistantRuns.steps} @> ${JSON.stringify([{ calls: [{ name: "handoff" }] }])}::jsonb` : only ? eq(assistantRuns.outcome, only) : undefined,
       ),
     )

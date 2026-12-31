@@ -9,9 +9,9 @@ const enabled = !!process.env.TEST_DATABASE_URL;
 describe.skipIf(!enabled)("clients service", async () => {
   const { db } = await import("@/db");
   const s = await import("@/db/schema");
-  const { clientList, clientsXlsx, deleteClient, lapsedClients } = await import("./clients");
+  const { clientList, clientsXlsx, deleteClient, lapsedClients, updateClient } = await import("./clients");
   const { unzip } = await import("@/tests/xlsx");
-  const { sendMessage, whatsappConversation } = await import("./messages");
+  const { clientChat, sendMessage, whatsappConversation } = await import("./messages");
 
   it("lists last season's clients without a live order this season", async () => {
     await db.execute(
@@ -83,6 +83,48 @@ describe.skipIf(!enabled)("clients service", async () => {
     const [withOrders] = await db.select().from(s.clients).where(sql`name = 'B'`);
     expect(await deleteClient(withOrders.id)).toMatchObject({ ok: false, error: expect.stringContaining("есть заказы") });
     expect(await deleteClient(clientId)).toMatchObject({ ok: false });
+  });
+
+  it("a new phone keeps the client's orders and chat; a number of another card joins the two after a yes (31.12.2026)", async () => {
+    const byPhone = async (phone: string) => (await db.select().from(s.clients).where(sql`phone = ${phone}`))[0];
+    const say = async (phone: string, text: string, at: string) => {
+      const { clientId, conversationId } = await whatsappConversation(phone);
+      await db.insert(s.messages).values({ conversationId, direction: "in", author: "client", text, status: "delivered", createdAt: new Date(at) });
+      await db.update(s.conversations).set({ lastMessageAt: new Date(at) }).where(sql`id = ${conversationId}`);
+      return clientId;
+    };
+    const texts = async (id: string) => (await clientChat(id))!.messages.map((m) => [m.chatId, m.text]);
+    const card = { name: "B", company: "", email: "", clientType: "new" as const, notes: "звонить вечером" };
+    const b = await byPhone("+77010000001"); // two orders
+    await say(b.phone, "заказала на сайте", "2026-12-01T10:00:00Z");
+
+    expect(await updateClient(b.id, { ...card, phone: "123" })).toMatchObject({ ok: false, error: expect.stringContaining("+7 и 10 цифр") });
+    expect(await updateClient(b.id, { ...card, phone: "8 701 000 00 01" })).toMatchObject({ ok: true, was: null }); // the same number typed another way
+    expect(await updateClient(b.id, { ...card, phone: "8 701 555 00 01" })).toMatchObject({ ok: true, merged: false, was: "+77010000001", phone: "+77015550001" });
+    expect(await updateClient(b.id, card)).toMatchObject({ ok: true, was: null, phone: "+77015550001" }); // the field untouched
+
+    // both numbers write: one card, one dialog
+    expect(await say("+77015550001", "теперь пишу отсюда", "2026-12-02T10:00:00Z")).toBe(b.id);
+    expect(await say("+77010000001", "а это старый номер", "2026-12-03T10:00:00Z")).toBe(b.id);
+    expect(await texts(b.id)).toEqual([["77010000001", "заказала на сайте"], ["77015550001", "теперь пишу отсюда"], ["77010000001", "а это старый номер"]]);
+    expect(await byPhone("+77010000001")).toBeUndefined();
+
+    // the client's other number already has a card with an order and a chat
+    const lead = await say("+77020000009", "Здравствуйте, это я", "2026-12-04T10:00:00Z");
+    await db.update(s.clients).set({ name: "Бота", company: "Гүлдер", clientType: "reseller", notes: "спрашивала белые" }).where(sql`id = ${lead}`);
+    const c = await byPhone("+77010000002");
+    const old = new Date("2026-11-01T10:00:00Z");
+    const [moved] = await db.update(s.orders).set({ clientId: lead, updatedAt: old }).where(sql`client_id = ${c.id} and status = 'cancelled'`).returning();
+    expect(await updateClient(b.id, { ...card, phone: "+77020000009" })).toMatchObject({ ok: false, taken: { phone: "+77020000009", who: "Гүлдер, Бота", orders: 1 } });
+    expect(await byPhone("+77015550001")).toMatchObject({ id: b.id }); // nothing changed before the yes
+
+    expect(await updateClient(b.id, { ...card, phone: "+77020000009" }, true)).toMatchObject({ ok: true, merged: true, was: "+77015550001" });
+    expect(await byPhone("+77020000009")).toMatchObject({ id: b.id, name: "B", company: "Гүлдер", clientType: "reseller", notes: "звонить вечером\nспрашивала белые" });
+    expect(await db.select().from(s.clients).where(sql`id = ${lead}`)).toEqual([]);
+    const mine = await db.select().from(s.orders).where(sql`client_id = ${b.id}`);
+    expect(mine).toHaveLength(3);
+    expect(mine.find((o) => o.id === moved.id)!.updatedAt).toEqual(old);
+    expect(await texts(b.id)).toHaveLength(4);
   });
 });
 

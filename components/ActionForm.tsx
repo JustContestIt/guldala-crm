@@ -29,7 +29,12 @@ export function ActionForm({
         const form = e.currentTarget;
         const fd = new FormData(form, (e.nativeEvent as SubmitEvent).submitter);
         start(async () => {
-          const r = await action(state, fd);
+          let r = await action(state, fd);
+          if (r?.confirm) {
+            const yes = window.confirm(r.confirm);
+            fd.set("confirmed", "1");
+            r = yes ? await action(state, fd) : null;
+          }
           if (toast && r?.ok) showToast(r.ok);
           setState(toast && r?.ok ? null : (r ?? null));
           if (r?.ok) {

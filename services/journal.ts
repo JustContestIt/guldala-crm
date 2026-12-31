@@ -57,8 +57,9 @@ export function logged<A extends unknown[], R>(action: string, fn: (...a: A) => 
     let result = "";
     try {
       const r = await fn(...a);
-      const s = (r && typeof r === "object" ? r : {}) as { ok?: unknown; error?: unknown; url?: unknown };
+      const s = (r && typeof r === "object" ? r : {}) as { ok?: unknown; error?: unknown; url?: unknown; confirm?: unknown };
       if (typeof s.error === "string" && s.error) [ok, result] = [false, s.error];
+      else if (typeof s.confirm === "string") result = `Спросили: ${s.confirm}`; // nothing is saved yet
       else result = typeof s.ok === "string" ? s.ok : typeof s.url === "string" ? s.url : "";
       return r;
     } catch (e) {

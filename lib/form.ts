@@ -1,5 +1,6 @@
 // FormData readers for server actions: everything from the browser is text until checked here
-export type FormState = { error?: string; ok?: string } | null;
+// confirm: the server's question before it goes on; «ОК» sends the same form again with confirmed = 1 (ActionForm)
+export type FormState = { error?: string; ok?: string; confirm?: string } | null;
 
 export const str = (fd: FormData, k: string, max = 500) => String(fd.get(k) ?? "").trim().slice(0, max);
 

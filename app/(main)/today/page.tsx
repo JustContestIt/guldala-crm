@@ -81,7 +81,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           <h2>Ждут менеджера: {waiting.length}</h2>
           <ul className="divide-y divide-line text-sm">
             {waiting.map((w) => (
-              <li key={w.id}>
+              <li key={`${w.id} ${w.at}`}>
                 <Link href={`/clients/${w.id}#chat`} className="block py-2">
                   <span className="flex items-baseline justify-between gap-2">
                     <span className="text-accent underline">{label(w)}</span>
@@ -166,7 +166,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         </nav>
         <ul className="divide-y divide-line text-sm">
           {shown.map((w) => (
-            <li key={w.id}>
+            <li key={`${w.id} ${w.at}`}>
               <Link href={`/clients/${w.id}#chat`} className="flex items-baseline justify-between gap-2 py-2">
                 <span className="text-accent underline">{label(w)}</span>
                 <span className="text-muted">

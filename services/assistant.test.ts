@@ -240,7 +240,7 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     const [quiet] = await runLog({ only: "silent" });
     expect(quiet.run).toMatchObject({ outcome: "silent", reason: "чат выключен" });
     expect((await runLog({ only: "handoff" })).map((r) => r.run.steps[0].calls[0].result)).toEqual([{ done: expect.stringContaining("Вопрос передан менеджеру Гульзире") }]);
-    expect(await runLog({ conversationId: (await conversation()).id })).toHaveLength(5);
+    expect(await runLog({ clientId: (await conversation()).clientId })).toHaveLength(5);
   });
 
   it("a variety by its catalog number: «09 Розовый классический», or «09» alone (15.12.2026)", async () => {
@@ -291,6 +291,17 @@ describe.skipIf(!enabled)("WhatsApp assistant", async () => {
     expect(after.asked[0].instructions).toContain("Теплица открыта и в воскресенье.\n\n# Условия сезона");
     const [last, first] = await runLog({});
     expect(last.run.rules).not.toBe(first.run.rules); // the journal shows the rules changed
+  });
+
+  it("after a change of phone the old number's chat books for the same client (31.12.2026)", async () => {
+    await say("Здравствуйте", script("Слушаю.").model);
+    await db.update(s.clients).set({ name: "Айгуль", phone: "+77015550001" });
+    await say("оформляйте", script([{ name: "create_order", args: order() }], "Готово.").model);
+    const [client, ...rest] = await db.select().from(s.clients);
+    expect(rest).toEqual([]);
+    expect(await db.select().from(s.orders)).toMatchObject([{ clientId: client.id }]);
+    const chats = await db.select().from(s.conversations);
+    expect(chats.map((c) => [c.externalId, c.clientId]).sort()).toEqual([["77015550001", client.id], [PHONE, client.id]].sort());
   });
 
   it("refuses to book without a pickup date, and books after «да» the way the site does", async () => {

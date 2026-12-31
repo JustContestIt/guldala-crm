@@ -1,5 +1,5 @@
 // WhatsApp dialog (spec §3.5, §12): Tatiana previews, edits and sends one message at a time; webhooks bring the rest
-import { and, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { appState, clients, conversations, messages, orderEvents } from "@/db/schema";
 import { normalizePhone, PHONE_ERROR } from "@/lib/format";
@@ -15,11 +15,18 @@ export type SendInput = { phone: string; text: string; templateKey: string | nul
 // whoever is written to is a client from now on (they wrote to Tatiana's WhatsApp first)
 export async function whatsappConversation(phone: string, patch: Partial<typeof conversations.$inferInsert> = {}) {
   const chatId = phone.slice(1); // Wazzup wants digits only
-  const [client] = await db
-    .insert(clients)
-    .values({ phone, source: "inbound_message", clientType: "new" })
-    .onConflictDoUpdate({ target: clients.phone, set: { phone } })
-    .returning({ id: clients.id });
+  // the old number of a client whose phone was changed (updateClient): the chat stays theirs, unless someone has this number now
+  const [theirs] = await db
+    .select({ id: conversations.clientId })
+    .from(conversations)
+    .where(and(eq(conversations.channel, "whatsapp"), eq(conversations.externalId, chatId), sql`not exists (select 1 from clients c where c.phone = ${phone})`));
+  const [client] = theirs
+    ? [theirs]
+    : await db
+        .insert(clients)
+        .values({ phone, source: "inbound_message", clientType: "new" })
+        .onConflictDoUpdate({ target: clients.phone, set: { phone } })
+        .returning({ id: clients.id });
   const [conv] = await db
     .insert(conversations)
     .values({ clientId: client.id, channel: "whatsapp", externalId: chatId, providerChannelId: process.env.WAZZUP_CHANNEL_ID || null, ...patch })
@@ -222,7 +229,8 @@ export const mutedByMessage = (conv: SQL, mutedAt: SQL) =>
 // shortcut: a new client whose first words are «промокод 2024» is dropped too; widen the check if a real client is lost
 export const serviceCode = (text: string) =>
   /\*\d{4,8}\*/.test(text) || (/(код|code|kod|otp|парол|password|verif|подтвержд|растау)/i.test(text) && /(?<![\d+])\d{4,8}(?!\d)/.test(text));
-const knownPhone = async (chatId: string) => (await db.select({ id: clients.id }).from(clients).where(eq(clients.phone, `+${chatId}`))).length > 0;
+const knownPhone = async (chatId: string) =>
+  (await db.$count(clients, eq(clients.phone, `+${chatId}`))) + (await db.$count(conversations, eq(conversations.externalId, chatId))) > 0; // a chat without its phone: the client's old number
 
 // Statuses only move forward: a late «delivered» doesn't undo «read»
 const BEFORE = { sent: ["queued"], delivered: ["queued", "sent"], read: ["queued", "sent", "delivered"], error: ["queued", "sent", "delivered"] } as const;
@@ -295,15 +303,23 @@ export async function channelInfo() {
   };
 }
 
-// The client card: the WhatsApp dialog, last 30 messages oldest first (drafts included)
+// The client card: the WhatsApp dialog, last 30 messages oldest first (drafts included). A client whose phone was changed has
+// a chat per number: all are read as one, `conversation` (the bot's switch) is the one last spoken in
 export async function clientChat(clientId: string) {
   const [conv] = await db
     .select()
     .from(conversations)
     .where(and(eq(conversations.clientId, clientId), eq(conversations.channel, "whatsapp")))
+    .orderBy(sql`${conversations.lastMessageAt} desc nulls last`)
     .limit(1);
   if (!conv) return null;
-  const rows = await db.select().from(messages).where(eq(messages.conversationId, conv.id)).orderBy(desc(messages.createdAt)).limit(30);
+  const rows = await db
+    .select({ ...getTableColumns(messages), chatId: conversations.externalId })
+    .from(messages)
+    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+    .where(eq(conversations.clientId, clientId))
+    .orderBy(desc(messages.createdAt))
+    .limit(30);
   return { conversation: conv, messages: rows.reverse() };
 }
 

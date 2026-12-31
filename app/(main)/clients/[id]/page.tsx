@@ -45,13 +45,14 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
         {m.isEcho && m.author === "system" ? "Автоответ WhatsApp" : WHO[m.author]}
         {m.isEcho && m.author !== "system" && " с телефона"} · {dmhm(m.createdAt)}
         {m.direction === "out" && !m.isEcho && ` · ${SENT[m.status]}`}
+        {m.chatId !== c.phone.slice(1) && ` · номер ${prettyPhone(`+${m.chatId}`)}`}
       </p>
       <p className="whitespace-pre-wrap">{m.text}</p>
       {m.status === "error" && m.error && <p className="text-xs text-up">{m.error}</p>}
       {runs.has(m.id) && <RunDetails run={runs.get(m.id)!} />}
     </li>
   );
-  const runs = new Map(chat ? (await runLog({ conversationId: chat.conversation.id, limit: 30 })).map((r) => [r.run.messageId, r.run]) : []); // under the client's message it answered
+  const runs = new Map(chat ? (await runLog({ clientId: c.id, limit: 30 })).map((r) => [r.run.messageId, r.run]) : []); // under the client's message it answered
 
   return (
     <div className="space-y-4">
@@ -157,8 +158,12 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
       </section>
 
       <section className="card">
-        <ActionForm action={clientAction} className="grid grid-cols-2 gap-3">
+        <ActionForm action={clientAction} className="grid grid-cols-2 gap-3 [&>p]:col-span-2">
           <input type="hidden" name="id" value={c.id} />
+          <input type="hidden" name="phoneWas" value={prettyPhone(c.phone)} />
+          <Field label="Телефон (WhatsApp): заказы и переписка останутся в карточке" className="col-span-2">
+            <input name="phone" type="tel" inputMode="tel" autoComplete="off" maxLength={24} defaultValue={prettyPhone(c.phone)} className="input" required />
+          </Field>
           <Field label="Имя">
             <input name="name" defaultValue={c.name} className="input" />
           </Field>
